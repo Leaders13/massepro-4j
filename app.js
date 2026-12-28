@@ -54,6 +54,7 @@
     if (!Array.isArray(st.activeDates)) st.activeDates = [];
     if (!st.activeSessionDraft) st.activeSessionDraft = null;
     if (typeof st.reminderHour !== 'string') st.reminderHour = '18:00';
+    if (window.FORGE_NUTRITION) window.FORGE_NUTRITION.ensureNutritionState(st);
     return st;
   }
 
@@ -1374,11 +1375,34 @@
     document.querySelectorAll('.nav-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === tab));
   }
 
+  function renderNutritionView() {
+    clearPlayers();
+    releaseWakeLock();
+    currentView = 'nutrition';
+    currentTab = 'nutrition';
+    if (window.FORGE_NUTRITION) {
+      window.FORGE_NUTRITION.renderNutritionView({
+        appState,
+        saveState,
+        calcProfileMetrics,
+        getActiveGoal,
+        todayIsoKey,
+        getTodayDailyLog,
+        mainEl,
+        headerTitleEl,
+        headerSubtitleEl,
+        setNavState
+      });
+    }
+  }
+
   document.querySelectorAll('.nav-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       if (currentView === 'workout' || currentView === 'cardio_active' || currentView === 'abs_active' || currentView === 'warmup') return;
+      if (window.FORGE_NUTRITION) window.FORGE_NUTRITION.stopBarcodeCamera();
       currentTab = btn.dataset.tab;
       if (currentTab === 'today') renderTodayView();
+      else if (currentTab === 'nutrition') renderNutritionView();
       else if (currentTab === 'catalog') renderCatalogView();
       else if (currentTab === 'stats') renderStatsView();
       else if (currentTab === 'profile') renderProfileView();
