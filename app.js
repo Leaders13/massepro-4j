@@ -4415,9 +4415,9 @@
     ctx.fillText(`${nameStr}SÉANCE TERMINÉE 🔥`, 86, 315);
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = '900 64px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    const titleStr = (entry.title || 'Séance FORGE').slice(0, 28);
-    ctx.fillText(titleStr, 86, 392);
+    ctx.font = '900 62px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    const titleStr = (entry.title || 'Séance FORGE');
+    ctx.fillText(titleStr, 86, 392, W - 172);
 
     // Hero Calories Card
     drawRoundRect(ctx, 86, 448, W - 172, 310, 40);
