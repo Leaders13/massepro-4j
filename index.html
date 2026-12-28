@@ -81,61 +81,89 @@
     </nav>
   </div>
 
-  <!-- FLOATING MUSIC DRAWER (YouTube IFrame API + Saved Playlists + YouTube Music Launcher) -->
+  <!-- FLOATING MUSIC DRAWER (Mode YouTube Music Premium 0 pub + Lecteur intégré secondaire) -->
   <aside id="music-drawer" class="music-drawer hidden" aria-label="Lecteur Musique">
     <div class="modal-header">
       <div class="min-w-0">
-        <div class="h3 truncate">Lecteur Musique Gym</div>
-        <div class="text-xs muted truncate">Play / Pause / Suivant dans l’appli</div>
+        <div class="h3 truncate">Musique · YouTube Premium</div>
+        <div class="text-xs muted truncate">0 pub via ton appli YouTube Music</div>
       </div>
       <button id="btn-close-music" type="button" class="btn-ghost" aria-label="Réduire">✕</button>
     </div>
     <div class="modal-body" style="padding:12px 14px; gap:10px; max-height:74dvh;">
-      <!-- Big Gym Transport Controls (active as soon as a playlist is loaded) -->
-      <div id="drawer-transport" class="subpanel stack-sm">
-        <div class="row-between">
-          <div class="min-w-0">
-            <div id="drawer-track-title" class="text-sm truncate" style="font-weight:800;">Choisis une playlist ci-dessous</div>
-            <div id="drawer-track-status" class="text-xs muted truncate">En attente de lecture</div>
+      <!-- Mode Switcher -->
+      <div class="grid-2" style="gap:6px;">
+        <button id="tab-music-ytm" type="button" class="chip active" style="padding:8px; text-align:center;">YouTube Music (0 pub)</button>
+        <button id="tab-music-embed" type="button" class="chip" style="padding:8px; text-align:center;">Lecteur intégré</button>
+      </div>
+
+      <!-- TAB 1 (DEFAULT): YOUTUBE MUSIC PREMIUM LAUNCHER + SAVED PLAYLIST SHORTCUTS -->
+      <div id="music-panel-ytm" class="stack-sm">
+        <a href="https://music.youtube.com" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="padding:12px 14px; text-decoration:none; font-size:13px;">
+          <span>▶</span>
+          <span>Ouvrir mon appli YouTube Music (0 pub)</span>
+        </a>
+
+        <div class="subpanel stack-sm">
+          <div class="row-between">
+            <span class="text-xs" style="font-weight:800;">Mes raccourcis playlists YT Music</span>
+            <span class="badge badge-success" style="font-size:11px;">0 pub</span>
           </div>
-          <span id="drawer-live-badge" class="badge hidden">En lecture</span>
-        </div>
-        <div class="grid-3" style="gap:8px;">
-          <button id="btn-yt-prev" type="button" class="btn-ghost" style="padding:11px; font-size:15px;">⏮ Préc.</button>
-          <button id="btn-yt-play" type="button" class="btn btn-primary" style="padding:11px; font-size:14px;">▶ Play</button>
-          <button id="btn-yt-next" type="button" class="btn-ghost" style="padding:11px; font-size:15px;">Suiv. ⏭</button>
-        </div>
-      </div>
+          <div id="ytm-shortcuts-list" class="stack-sm" style="gap:6px;"></div>
 
-      <!-- YouTube IFrame API Mount Slot -->
-      <div id="music-embed-wrap" class="music-embed-box hidden">
-        <div id="yt-player-host"></div>
-      </div>
-
-      <!-- Saved + Preset Playlists -->
-      <div class="subpanel stack-sm">
-        <div class="row-between">
-          <span class="text-xs" style="font-weight:800;">Mes playlists & ambiances</span>
-          <span class="text-xs muted">YouTube / YT Music public</span>
-        </div>
-        <div id="music-playlists-list" class="stack-sm" style="gap:6px;"></div>
-
-        <!-- Add Custom Playlist Form -->
-        <div style="padding-top:8px; border-top:1px solid var(--border);" class="stack-sm">
-          <input id="music-name-input" type="text" class="form-input" style="padding:8px 10px; font-size:12px;" placeholder="Nom (ex. Ma Playlist Salle)" />
-          <div style="display:flex; gap:6px;">
-            <input id="music-url-input" type="url" class="form-input" style="padding:8px 10px; font-size:12px;" placeholder="Lien playlist YouTube ou YT Music…" />
-            <button id="btn-save-yt" type="button" class="btn-ghost" style="white-space:nowrap; background:var(--primary); border-color:var(--primary); color:#fff;">+ Lire</button>
+          <div style="padding-top:8px; border-top:1px solid var(--border);" class="stack-sm">
+            <input id="ytm-name-input" type="text" class="form-input" style="padding:8px 10px; font-size:12px;" placeholder="Nom (ex. Playlist Force, Cardio Tapis…)" />
+            <div style="display:flex; gap:6px;">
+              <input id="ytm-url-input" type="url" class="form-input" style="padding:8px 10px; font-size:12px;" placeholder="Colle le lien de ta playlist YouTube Music…" />
+              <button id="btn-save-ytm" type="button" class="btn-ghost" style="white-space:nowrap; background:var(--primary); border-color:var(--primary); color:#fff;">+ Ajouter</button>
+            </div>
+            <div id="ytm-error-msg" class="text-xs text-warning hidden" style="font-weight:700;"></div>
           </div>
-          <div id="music-error-msg" class="text-xs text-warning hidden" style="font-weight:700;"></div>
         </div>
+
+        <p class="text-xs muted" style="margin:0;">
+          Astuce Premium : lance ta playlist dans YouTube Music (<strong>0 pub</strong>, marche écran verrouillé), reviens sur MassePro, puis passe les titres via tes <strong>écouteurs</strong> ou le <strong>panneau rapide</strong> du téléphone.
+        </p>
       </div>
 
-      <!-- Direct Launch Native YouTube Music App -->
-      <a href="https://music.youtube.com" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="padding:10px 14px; text-decoration:none; font-size:12px;">
-        <span>↗</span>
-        <span>Ouvrir l’appli YouTube Music (lecture écran verrouillé)</span>
-      </a>
+      <!-- TAB 2 (SECONDARY): EMBEDDED YOUTUBE PLAYER -->
+      <div id="music-panel-embed" class="stack-sm hidden">
+        <div id="drawer-transport" class="subpanel stack-sm">
+          <div class="row-between">
+            <div class="min-w-0">
+              <div id="drawer-track-title" class="text-sm truncate" style="font-weight:800;">Choisis un flux ci-dessous</div>
+              <div id="drawer-track-status" class="text-xs muted truncate">Peut afficher des pubs YouTube sur mobile</div>
+            </div>
+            <span id="drawer-live-badge" class="badge hidden">En lecture</span>
+          </div>
+          <div class="grid-3" style="gap:8px;">
+            <button id="btn-yt-prev" type="button" class="btn-ghost" style="padding:11px; font-size:15px;">⏮ Préc.</button>
+            <button id="btn-yt-play" type="button" class="btn btn-primary" style="padding:11px; font-size:14px;">▶ Play</button>
+            <button id="btn-yt-next" type="button" class="btn-ghost" style="padding:11px; font-size:15px;">Suiv. ⏭</button>
+          </div>
+        </div>
+
+        <div id="music-embed-wrap" class="music-embed-box hidden">
+          <div id="yt-player-host"></div>
+        </div>
+
+        <div class="subpanel stack-sm">
+          <div class="row-between">
+            <span class="text-xs" style="font-weight:800;">Ambiances & liens YouTube</span>
+            <span class="text-xs muted">Dans l’appli</span>
+          </div>
+          <div id="music-playlists-list" class="stack-sm" style="gap:6px;"></div>
+
+          <div style="padding-top:8px; border-top:1px solid var(--border);" class="stack-sm">
+            <input id="music-name-input" type="text" class="form-input" style="padding:8px 10px; font-size:12px;" placeholder="Nom (ex. Mix Salle)" />
+            <div style="display:flex; gap:6px;">
+              <input id="music-url-input" type="url" class="form-input" style="padding:8px 10px; font-size:12px;" placeholder="Lien vidéo ou playlist YouTube…" />
+              <button id="btn-save-yt" type="button" class="btn-ghost" style="white-space:nowrap; background:var(--primary); border-color:var(--primary); color:#fff;">+ Lire</button>
+            </div>
+            <div id="music-error-msg" class="text-xs text-warning hidden" style="font-weight:700;"></div>
+          </div>
+        </div>
+      </div>
     </div>
   </aside>
 

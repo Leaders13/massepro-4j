@@ -713,8 +713,84 @@
     });
   }
 
+  const tabMusicYtmBtn = document.getElementById('tab-music-ytm');
+  const tabMusicEmbedBtn = document.getElementById('tab-music-embed');
+  const panelMusicYtm = document.getElementById('music-panel-ytm');
+  const panelMusicEmbed = document.getElementById('music-panel-embed');
+  const ytmListEl = document.getElementById('ytm-shortcuts-list');
+  const ytmNameInput = document.getElementById('ytm-name-input');
+  const ytmUrlInput = document.getElementById('ytm-url-input');
+  const ytmErrorEl = document.getElementById('ytm-error-msg');
+
+  function setMusicDrawerTab(mode) {
+    const isYtm = mode === 'ytm';
+    tabMusicYtmBtn.classList.toggle('active', isYtm);
+    tabMusicEmbedBtn.classList.toggle('active', !isYtm);
+    panelMusicYtm.classList.toggle('hidden', !isYtm);
+    panelMusicEmbed.classList.toggle('hidden', isYtm);
+  }
+
+  tabMusicYtmBtn.addEventListener('click', () => setMusicDrawerTab('ytm'));
+  tabMusicEmbedBtn.addEventListener('click', () => setMusicDrawerTab('embed'));
+
+  function toYtmUrl(raw) {
+    const parsed = parseYouTubeUrl(raw);
+    if (!parsed) return null;
+    if (parsed.listId) return `https://music.youtube.com/playlist?list=${encodeURIComponent(parsed.listId)}`;
+    if (parsed.videoId) return `https://music.youtube.com/watch?v=${encodeURIComponent(parsed.videoId)}`;
+    return null;
+  }
+
+  function renderYtmShortcuts() {
+    if (!Array.isArray(appState.ytmShortcuts)) appState.ytmShortcuts = [];
+    const defaults = [
+      { id: 'def_liked', name: 'Mes titres likés (YouTube Music)', url: 'https://music.youtube.com/playlist?list=LM', builtIn: true },
+      { id: 'def_library', name: 'Ma bibliothèque YouTube Music', url: 'https://music.youtube.com/library/playlists', builtIn: true }
+    ];
+    const all = [...appState.ytmShortcuts, ...defaults];
+    ytmListEl.innerHTML = all.map(s => `
+      <div class="playlist-row">
+        <a href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer" class="min-w-0" style="flex:1; text-decoration:none; color:var(--fg); display:flex; align-items:center; gap:8px;">
+          <span class="text-primary" style="font-size:13px;">▶</span>
+          <div class="min-w-0">
+            <div class="text-xs truncate" style="font-weight:800;">${escapeHtml(s.name)}</div>
+            <div class="text-xs muted" style="font-size:11px;">Ouvre dans YouTube Music (0 pub)</div>
+          </div>
+        </a>
+        ${!s.builtIn ? `<button type="button" data-del-ytm="${s.id}" class="ytm-del-btn btn-ghost muted" style="padding:4px 8px;" aria-label="Supprimer">✕</button>` : '<span class="text-xs muted">↗</span>'}
+      </div>
+    `).join('');
+
+    ytmListEl.querySelectorAll('.ytm-del-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        appState.ytmShortcuts = appState.ytmShortcuts.filter(x => x.id !== btn.dataset.delYtm);
+        saveState();
+        renderYtmShortcuts();
+      });
+    });
+  }
+
+  document.getElementById('btn-save-ytm').addEventListener('click', () => {
+    ytmErrorEl.classList.add('hidden');
+    const url = ytmUrlInput.value.trim();
+    const cleanUrl = toYtmUrl(url);
+    if (!cleanUrl) {
+      ytmErrorEl.textContent = 'Colle un lien de playlist YouTube Music ou YouTube (ex. music.youtube.com/playlist?list=…).';
+      ytmErrorEl.classList.remove('hidden');
+      return;
+    }
+    if (!Array.isArray(appState.ytmShortcuts)) appState.ytmShortcuts = [];
+    const name = ytmNameInput.value.trim() || `Playlist Salle #${appState.ytmShortcuts.length + 1}`;
+    appState.ytmShortcuts.unshift({ id: 'ytm_' + Date.now(), name, url: cleanUrl, builtIn: false });
+    saveState();
+    ytmNameInput.value = '';
+    ytmUrlInput.value = '';
+    renderYtmShortcuts();
+  });
+
   musicBtnEl.addEventListener('click', () => {
     musicDrawerEl.classList.toggle('hidden');
+    renderYtmShortcuts();
     renderPlaylistsList();
     syncMusicTransportUI();
   });
@@ -724,6 +800,7 @@
   });
   document.getElementById('mini-music-expand').addEventListener('click', () => {
     musicDrawerEl.classList.remove('hidden');
+    setMusicDrawerTab('embed');
     renderPlaylistsList();
     syncMusicTransportUI();
   });
