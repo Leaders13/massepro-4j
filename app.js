@@ -4674,5 +4674,14 @@
 
   updateAudioButtons();
   renderPlaylistsList();
-  renderTodayView();
+  window.addEventListener('hashchange', () => {
+    if (window.FORGE_NUTRITION && window.FORGE_NUTRITION.checkIncomingMealShare()) {
+      renderNutritionView();
+    }
+  });
+  if (window.FORGE_NUTRITION && window.FORGE_NUTRITION.checkIncomingMealShare()) {
+    renderNutritionView();
+  } else {
+    renderTodayView();
+  }
 })();

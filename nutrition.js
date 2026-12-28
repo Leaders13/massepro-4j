@@ -1,8 +1,9 @@
-/* FORGE — Module Nutrition complet v15 :
-   - Menu malin 7j calé sur le budget (15–20 ingrédients réutilisés, 0 gaspillage, œufs plafonnés à 1 boîte/sem)
-   - Courses en 3 vues : 🥬 Par rayon (Frais + Boucherie Halal) · 📦 Stock du Mois (en gros ÷4) · 🗺️ Par magasin le moins cher
-   - 📸 Scanner IA de tickets de caisse, étiquettes & captures Bonial/Carrefour -> 🗂️ Ma Base Prix Perso avec historique
-   - Comparateur tickets réels Open Prices France (filtré 100 % France) + Scanner repas Gemini Vision & Open Food Facts */
+/* FORGE — Module Nutrition complet v16 :
+   - Objectif calories libre (ex. 1500 / 2000 kcal) + avis intelligent du coach selon poids/taille/objectif
+   - Rythmes de repas : 1 repas (OMAD), 2 repas (16/8), 3 repas ou 4 repas
+   - Mode Couple (1 seule casserole au Midi ou au Soir, switch 1 clic) + portions Toi/Elle & courses exactes
+   - Partage de lien « Menu & Courses uniquement » (#mealshare=) sans jamais partager le sport ni le profil
+   - Courses en 3 vues (Par rayon Halal · Stock du Mois ÷4 · Par magasin) + Scanner tickets/Bonial + Base Prix Perso */
 window.FORGE_NUTRITION = (() => {
   'use strict';
 
@@ -17,6 +18,13 @@ window.FORGE_NUTRITION = (() => {
     { dayIndex: 0, short: 'Dim', full: 'Dimanche' }
   ];
 
+  const RHYTHMS = [
+    { id: 'omad', icon: '⚡', label: '1 repas (OMAD)', short: 'OMAD' },
+    { id: 'if16', icon: '⏱', label: '2 repas (16/8)', short: '2 repas' },
+    { id: '3meals', icon: '🍽️', label: '3 repas', short: '3 repas' },
+    { id: '4meals', icon: '🥗', label: '4 repas', short: '4 repas' }
+  ];
+
   // Ephemeral UI state
   let activeSubTab = 'plan'; // 'plan' | 'grocery' | 'scanner'
   let groceryView = 'aisle'; // 'aisle' | 'monthly' | 'store'
@@ -26,6 +34,8 @@ window.FORGE_NUTRITION = (() => {
   let priceScannerOpen = false;
   let priceBookOpen = false;
   let lastBudgetToast = '';
+  let lastPlanToast = '';
+  let pendingMealImport = null; // Decoded #mealshare= payload awaiting user confirmation
   let keyPanelOpen = false;
   let showKeyPlain = false;
 
@@ -248,6 +258,22 @@ window.FORGE_NUTRITION = (() => {
     if (n.groceryScope !== 'week' && n.groceryScope !== '3days') n.groceryScope = 'week';
     if (!n.geminiModel) n.geminiModel = 'gemini-3.5-flash-lite';
 
+    // v16: Free daily calorie target, eating rhythm (OMAD/16-8/3/4) & Couple Mode (Midi/Soir)
+    const VALID_RHYTHMS = ['omad', 'if16', '3meals', '4meals'];
+    if (n.customKcal !== null && n.customKcal !== undefined) {
+      const ck = Math.round(Number(n.customKcal));
+      n.customKcal = (!Number.isNaN(ck) && ck >= 1000 && ck <= 4500) ? ck : null;
+    } else {
+      n.customKcal = null;
+    }
+    if (!VALID_RHYTHMS.includes(n.mealRhythm)) n.mealRhythm = '4meals';
+    if (typeof n.coupleMode !== 'boolean') n.coupleMode = false;
+    if (typeof n.partnerKcal !== 'number' || Number.isNaN(n.partnerKcal) || n.partnerKcal < 1000 || n.partnerKcal > 3500) {
+      n.partnerKcal = 1650;
+    }
+    if (!VALID_RHYTHMS.includes(n.partnerRhythm)) n.partnerRhythm = '3meals';
+    if (n.sharedMealSlot !== 'lunch' && n.sharedMealSlot !== 'dinner') n.sharedMealSlot = 'dinner';
+
     // Upgrade older bloated menus (45+ items, 50 eggs) ONCE to the new smart budget menu (v3)
     if (!n.weekPlan || typeof n.weekPlan !== 'object' || Object.keys(n.weekPlan).length < 7 || (n.planVersion || 1) < 3) {
       n.weekPlan = generateWeekPlan(n.filters, null, n.weeklyBudget, n.householdSize);
@@ -399,13 +425,70 @@ window.FORGE_NUTRITION = (() => {
   }
 
   function computeMacroTargets(ctx) {
+    const n = ensureNutritionState(ctx.appState);
     const metrics = ctx.calcProfileMetrics();
-    const targetKcal = Math.max(1400, Number(metrics.targetKcal) || 2100);
-    const proteinG = Math.max(90, Number(metrics.proteinG) || 150);
-    const fatG = Math.max(45, Math.round((targetKcal * 0.27) / 9));
-    const carbsG = Math.max(60, Math.round((targetKcal - proteinG * 4 - fatG * 9) / 4));
-    const scaleFactor = Math.min(1.48, Math.max(0.72, targetKcal / 2200));
-    return { targetKcal, proteinG, carbsG, fatG, scaleFactor };
+    const p = ctx.appState.profile || {};
+    const w = Math.max(35, Number(p.weightKg) || 80);
+    const h = Math.max(120, Number(p.heightCm) || 175);
+    const bmr = Math.max(1100, Number(metrics.bmr) || 1700);
+    const tdee = Math.max(1400, Number(metrics.tdee) || 2400);
+    const coachKcal = Math.max(1300, Number(metrics.targetKcal) || 2100);
+    const coachProteinG = Math.max(90, Number(metrics.proteinG) || 150);
+
+    const isCustomKcal = typeof n.customKcal === 'number' && !Number.isNaN(n.customKcal);
+    const targetKcal = isCustomKcal ? Math.max(1000, Math.min(4500, Math.round(n.customKcal))) : coachKcal;
+
+    // Keep protein high to protect muscle even at low calories (e.g. 1500 kcal)
+    const proteinG = Math.max(85, Math.min(coachProteinG, Math.round((targetKcal * 0.42) / 4)));
+    const fatG = Math.max(35, Math.round((targetKcal * 0.27) / 9));
+    const carbsG = Math.max(35, Math.round((targetKcal - proteinG * 4 - fatG * 9) / 4));
+    const scaleFactor = Math.min(1.6, Math.max(0.5, targetKcal / 2200));
+
+    const goalId = ctx.appState.goalId || 'cut';
+    const deficit = tdee - targetKcal;
+    let coachAdvice;
+    if (targetKcal < Math.round(bmr * 0.96) || deficit > 850) {
+      coachAdvice = {
+        level: 'warn',
+        text: `⚠️ Pour ${w} kg / ${h} cm, ${targetKcal} kcal/j est bas (métabolisme de base ${bmr} kcal · maintien ${tdee} kcal). Le coach préconise ${coachKcal} kcal/j pour éviter fatigue et fonte musculaire — mais tu restes libre : tes plats & courses s’adaptent à ${targetKcal} kcal.`
+      };
+    } else if (goalId === 'cut' && targetKcal >= tdee - 80) {
+      coachAdvice = {
+        level: 'info',
+        text: `💡 Pour maigrir (maintien estimé ${tdee} kcal), le coach recommande ~${coachKcal} kcal/j. À ${targetKcal} kcal/j, tu es proche du maintien ou en surplus.`
+      };
+    } else if (isCustomKcal) {
+      coachAdvice = {
+        level: 'ok',
+        text: `✅ Objectif perso ${targetKcal} kcal/j actif (reco coach : ${coachKcal} kcal · maintien ${tdee} kcal). Portions, macros & courses calibrés dessus.`
+      };
+    } else {
+      coachAdvice = {
+        level: 'ok',
+        text: `✅ Recommandation coach : ${coachKcal} kcal/j pour ${w} kg / ${h} cm (maintien ${tdee} kcal). Ajuste librement avec − / + si tu veux tester un autre déficit.`
+      };
+    }
+
+    return {
+      targetKcal,
+      coachKcal,
+      bmr,
+      tdee,
+      isCustomKcal,
+      proteinG,
+      carbsG,
+      fatG,
+      scaleFactor,
+      coachAdvice
+    };
+  }
+
+  function getSlotShares(rhythm, sharedSlot = 'dinner') {
+    const mainSlot = sharedSlot === 'lunch' ? 'lunch' : 'dinner';
+    if (rhythm === 'omad') return { [mainSlot]: 0.76, snack: 0.24 };
+    if (rhythm === 'if16') return { lunch: 0.48, dinner: 0.52 };
+    if (rhythm === '3meals') return { breakfast: 0.27, lunch: 0.38, dinner: 0.35 };
+    return { breakfast: 0.23, lunch: 0.34, snack: 0.13, dinner: 0.30 };
   }
 
   function roundQty(qty, unit) {
@@ -452,21 +535,90 @@ window.FORGE_NUTRITION = (() => {
     return { ...meal, kcal, p, c, f, estCost: +estCost.toFixed(2), ingredients };
   }
 
-  function computeDayConsumed(n, dayIdx, dateIso, scaleFactor) {
-    const log = getDayLog(n, dateIso);
-    const planDay = n.weekPlan[dayIdx] || {};
-    let kcal = 0, p = 0, c = 0, f = 0;
-    const { SLOTS } = getMealsDb();
+  function scaleMealToKcal(meal, desiredKcal) {
+    if (!meal || !desiredKcal || desiredKcal <= 0) return null;
+    const factor = Math.min(2.35, Math.max(0.42, desiredKcal / Math.max(120, meal.kcal)));
+    return scaleMeal(meal, factor);
+  }
 
-    SLOTS.forEach(slot => {
-      if (log.planned[slot.id]) {
-        const meal = scaleMeal(getMealById(planDay[slot.id]), scaleFactor);
-        if (meal) {
-          kcal += meal.kcal;
-          p += meal.p;
-          c += meal.c;
-          f += meal.f;
-        }
+  function normalizeTargetKcal(targetsOrScale) {
+    if (targetsOrScale && typeof targetsOrScale === 'object' && Number(targetsOrScale.targetKcal) > 0) {
+      return Math.round(Number(targetsOrScale.targetKcal));
+    }
+    const sf = Number(targetsOrScale) || 1;
+    return Math.round(2200 * sf);
+  }
+
+  function resolveDaySlots(n, dayIdx, targetsOrScale) {
+    const { SLOTS } = getMealsDb();
+    const slotById = Object.fromEntries(SLOTS.map(s => [s.id, s]));
+    const dayPlan = (n.weekPlan || {})[dayIdx] || {};
+    const myKcal = normalizeTargetKcal(targetsOrScale);
+    const partnerKcal = Math.max(1000, Math.min(3500, Number(n.partnerKcal) || 1650));
+    const sharedSlot = n.sharedMealSlot === 'lunch' ? 'lunch' : 'dinner';
+    const myShares = getSlotShares(n.mealRhythm, sharedSlot);
+    const partnerShares = n.coupleMode ? getSlotShares(n.partnerRhythm, sharedSlot) : {};
+
+    // Put OMAD dessert/side right under the OMAD main meal (dinner -> snack at end; lunch -> snack right after lunch)
+    const orderedIds = (n.mealRhythm === 'omad' && sharedSlot === 'dinner')
+      ? ['breakfast', 'lunch', 'dinner', 'snack']
+      : ['breakfast', 'lunch', 'snack', 'dinner'];
+
+    const entries = [];
+    orderedIds.forEach(slotId => {
+      const slot = slotById[slotId];
+      if (!slot) return;
+      const myShare = myShares[slotId] || 0;
+      const herShare = partnerShares[slotId] || 0;
+      if (myShare <= 0 && herShare <= 0) return;
+
+      const baseMeal = getMealById(dayPlan[slotId]);
+      if (!baseMeal) return;
+
+      const myMeal = myShare > 0 ? scaleMealToKcal(baseMeal, Math.round(myKcal * myShare)) : null;
+      const partnerMeal = herShare > 0 ? scaleMealToKcal(baseMeal, Math.round(partnerKcal * herShare)) : null;
+      const mode = (myMeal && partnerMeal) ? 'both' : (myMeal ? 'me' : 'partner');
+      const isSharedMain = Boolean(n.coupleMode && mode === 'both' && slotId === sharedSlot);
+      const isOmadMain = Boolean(n.mealRhythm === 'omad' && slotId === sharedSlot && myMeal);
+      const isOmadSide = Boolean(n.mealRhythm === 'omad' && slotId === 'snack' && myMeal);
+
+      let combinedIngredients = null;
+      if (mode === 'both') {
+        combinedIngredients = baseMeal.ingredients.map((ing, idx) => {
+          const myQty = myMeal.ingredients[idx].scaledQty;
+          const herQty = partnerMeal.ingredients[idx].scaledQty;
+          const totalQty = Math.round((myQty + herQty) * 2) / 2;
+          return { name: ing.name, unit: ing.unit, aisle: ing.aisle, myQty, herQty, totalQty };
+        });
+      }
+
+      entries.push({
+        slot,
+        baseMeal,
+        myMeal,
+        partnerMeal,
+        mode,
+        isSharedMain,
+        isOmadMain,
+        isOmadSide,
+        combinedIngredients
+      });
+    });
+
+    return entries;
+  }
+
+  function computeDayConsumed(n, dayIdx, dateIso, targetsOrScale) {
+    const log = getDayLog(n, dateIso);
+    const slots = resolveDaySlots(n, dayIdx, targetsOrScale);
+    let kcal = 0, p = 0, c = 0, f = 0;
+
+    slots.forEach(entry => {
+      if (entry.myMeal && log.planned[entry.slot.id]) {
+        kcal += entry.myMeal.kcal;
+        p += entry.myMeal.p;
+        c += entry.myMeal.c;
+        f += entry.myMeal.f;
       }
     });
     log.extras.forEach(ex => {
@@ -482,38 +634,165 @@ window.FORGE_NUTRITION = (() => {
     const n = ensureNutritionState(ctx.appState);
     const todayDow = new Date().getDay();
     const todayIso = ctx.todayIsoKey();
-    const consumed = computeDayConsumed(n, todayDow, todayIso, targets.scaleFactor);
+    const consumed = computeDayConsumed(n, todayDow, todayIso, targets);
     const daily = ctx.getTodayDailyLog();
     if (consumed.p >= Math.round(targets.proteinG * 0.85)) daily.protein = true;
-    if (consumed.kcal >= 1000 && consumed.kcal <= targets.targetKcal + 120) daily.deficit = true;
+    if (consumed.kcal >= 900 && consumed.kcal <= targets.targetKcal + 120) daily.deficit = true;
   }
 
   /* ============================================================
-     GROCERY ENGINE : ZERO DUPLICATES + STOCK DU MOIS + BASE PRIX + MAGASIN
+     PARTAGE MENU & COURSES UNIQUEMENT (#mealshare= — 0 SPORT, 0 CLÉ IA)
      ============================================================ */
-  function buildGroceryList(n, scaleFactor) {
-    const { AISLES, SLOTS, MONTHLY_BULK, DEFAULT_STORE_BY_AISLE, computePackPurchase } = getMealsDb();
+  function toBase64Url(str) {
+    const bytes = new TextEncoder().encode(str);
+    let bin = '';
+    bytes.forEach(b => { bin += String.fromCharCode(b); });
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function fromBase64Url(b64) {
+    const padded = b64.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b64.length + 3) % 4);
+    const bin = atob(padded);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  function encodeMealShare(n) {
+    // Strictly nutrition-only payload: NEVER includes profile, workouts, programId, history, or Gemini API key!
+    const compactPriceBook = {};
+    Object.entries(n.priceBook || {}).slice(0, 18).forEach(([k, b]) => {
+      if (b && Array.isArray(b.entries) && b.entries.length) {
+        compactPriceBook[k] = { displayName: b.displayName, entries: b.entries.slice(0, 2) };
+      }
+    });
+    const payload = {
+      v: 1,
+      f: n.filters,
+      w: n.weekPlan,
+      b: n.weeklyBudget,
+      h: n.householdSize,
+      cm: Boolean(n.coupleMode),
+      mr: n.mealRhythm,
+      ck: n.customKcal,
+      pr: n.partnerRhythm,
+      pk: n.partnerKcal,
+      ss: n.sharedMealSlot,
+      sw: n.grocerySwaps || {},
+      po: n.pantryOwned || {},
+      ms: n.monthlyStockOwned || {},
+      pb: compactPriceBook
+    };
+    return toBase64Url(JSON.stringify(payload));
+  }
+
+  function decodeMealShare(hashStr) {
+    const raw = String(hashStr || '');
+    const m = raw.match(/#?mealshare=([A-Za-z0-9\-_]+)/);
+    if (!m || !m[1]) return null;
+    try {
+      const parsed = JSON.parse(fromBase64Url(m[1]));
+      if (!parsed || parsed.v !== 1 || !parsed.w || typeof parsed.w !== 'object' || Object.keys(parsed.w).length < 7) {
+        return null;
+      }
+      return parsed;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function buildMealShareUrl(n) {
+    const token = encodeMealShare(n);
+    const base = (typeof window !== 'undefined' && window.location)
+      ? `${window.location.origin}${window.location.pathname}`
+      : 'https://leaders13.github.io/massepro-4j/';
+    return `${base}#mealshare=${token}`;
+  }
+
+  function checkIncomingMealShare() {
+    if (typeof window === 'undefined' || !window.location) return false;
+    const decoded = decodeMealShare(window.location.hash);
+    if (!decoded) return false;
+    pendingMealImport = decoded;
+    activeSubTab = 'plan';
+    return true;
+  }
+
+  function clearMealShareHash() {
+    try {
+      if (typeof window !== 'undefined' && window.history && window.location && window.location.hash.includes('mealshare=')) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    } catch (e) {}
+  }
+
+  function applyMealSharePayload(n, payload) {
+    if (!payload || !payload.w) return false;
+    const VALID_RHYTHMS = ['omad', 'if16', '3meals', '4meals'];
+    if (payload.f && typeof payload.f === 'object') {
+      n.filters = {
+        halal: Boolean(payload.f.halal),
+        budget: Boolean(payload.f.budget),
+        fast: Boolean(payload.f.fast),
+        dairyFree: Boolean(payload.f.dairyFree),
+        veg: Boolean(payload.f.veg)
+      };
+    }
+    n.weekPlan = payload.w;
+    n.planVersion = 3;
+    if (typeof payload.b === 'number' && payload.b >= 20 && payload.b <= 500) n.weeklyBudget = payload.b;
+    if (typeof payload.h === 'number' && payload.h >= 1 && payload.h <= 6) n.householdSize = payload.h;
+    n.coupleMode = Boolean(payload.cm);
+    if (VALID_RHYTHMS.includes(payload.mr)) n.mealRhythm = payload.mr;
+    n.customKcal = (typeof payload.ck === 'number' && payload.ck >= 1000 && payload.ck <= 4500) ? Math.round(payload.ck) : null;
+    if (VALID_RHYTHMS.includes(payload.pr)) n.partnerRhythm = payload.pr;
+    if (typeof payload.pk === 'number' && payload.pk >= 1000 && payload.pk <= 3500) n.partnerKcal = Math.round(payload.pk);
+    n.sharedMealSlot = payload.ss === 'lunch' ? 'lunch' : 'dinner';
+    if (payload.sw && typeof payload.sw === 'object') n.grocerySwaps = payload.sw;
+    if (payload.po && typeof payload.po === 'object') n.pantryOwned = payload.po;
+    if (payload.ms && typeof payload.ms === 'object') n.monthlyStockOwned = payload.ms;
+    if (payload.pb && typeof payload.pb === 'object') {
+      // Merge incoming prices into existing priceBook without losing local entries
+      n.priceBook = { ...payload.pb, ...(n.priceBook || {}) };
+    }
+    n.groceryChecked = {};
+    return true;
+  }
+
+  /* ============================================================
+     GROCERY ENGINE : EXACT COUPLE/RHYTHM + ZERO DUPLICATES + STOCK MOIS
+     ============================================================ */
+  function buildGroceryList(n, targetsOrScale) {
+    const { AISLES, MONTHLY_BULK, DEFAULT_STORE_BY_AISLE, computePackPurchase } = getMealsDb();
     const todayDow = new Date().getDay();
-    const persons = Math.max(1, Math.min(6, Number(n.householdSize) || 2));
+    const persons = n.coupleMode ? 2 : Math.max(1, Math.min(6, Number(n.householdSize) || 2));
     const dayIndices = n.groceryScope === '3days'
       ? [0, 1, 2].map(offset => (todayDow + offset) % 7)
       : WEEK_ORDER.map(d => d.dayIndex);
 
-    // Step 1: Collect raw ingredients by original key, then resolve swaps & MERGE duplicates!
+    // Step 1: Collect exact ingredients for active rhythm & couple slots (no blind x2 on solo meals!)
     const rawMap = new Map();
+    const addMealIngredients = (meal, mult) => {
+      if (!meal || mult <= 0) return;
+      meal.ingredients.forEach(ing => {
+        const normUnit = ing.unit === 'pièces' ? 'pièce' : ing.unit;
+        const origKey = `${ing.aisle}::${ing.name.toLowerCase()}::${normUnit}`;
+        if (!rawMap.has(origKey)) {
+          rawMap.set(origKey, { origKey, origName: ing.name, unit: normUnit, origAisle: ing.aisle, qty: 0 });
+        }
+        rawMap.get(origKey).qty += ing.scaledQty * mult;
+      });
+    };
+
     dayIndices.forEach(dIdx => {
-      const dayPlan = n.weekPlan[dIdx] || {};
-      SLOTS.forEach(slot => {
-        const scaled = scaleMeal(getMealById(dayPlan[slot.id]), scaleFactor);
-        if (!scaled) return;
-        scaled.ingredients.forEach(ing => {
-          const normUnit = ing.unit === 'pièces' ? 'pièce' : ing.unit;
-          const origKey = `${ing.aisle}::${ing.name.toLowerCase()}::${normUnit}`;
-          if (!rawMap.has(origKey)) {
-            rawMap.set(origKey, { origKey, origName: ing.name, unit: normUnit, origAisle: ing.aisle, qty: 0 });
-          }
-          rawMap.get(origKey).qty += ing.scaledQty * persons;
-        });
+      const slots = resolveDaySlots(n, dIdx, targetsOrScale);
+      slots.forEach(entry => {
+        if (n.coupleMode) {
+          if (entry.myMeal) addMealIngredients(entry.myMeal, 1);
+          if (entry.partnerMeal) addMealIngredients(entry.partnerMeal, 1);
+        } else if (entry.myMeal) {
+          addMealIngredients(entry.myMeal, persons);
+        }
       });
     });
 
@@ -691,12 +970,13 @@ window.FORGE_NUTRITION = (() => {
     nonEmpty.monthlyItems = monthlyItems.sort((a, b) => Number(a.owned) - Number(b.owned) || b.bulkTotal - a.bulkTotal);
     nonEmpty.byStore = byStore;
     nonEmpty.persons = persons;
+    nonEmpty.coupleMode = Boolean(n.coupleMode);
     return nonEmpty;
   }
 
-  function optimizeGroceryBudget(n, scaleFactor) {
+  function optimizeGroceryBudget(n, targetsOrScale) {
     const { INGREDIENT_SWAPS, computePackPurchase } = getMealsDb();
-    const groups = buildGroceryList(n, scaleFactor);
+    const groups = buildGroceryList(n, targetsOrScale);
     let swappedCount = 0;
     let savedTotal = 0;
 
@@ -1042,27 +1322,140 @@ window.FORGE_NUTRITION = (() => {
   }
 
   function renderPlanSubTab(ctx, n, targets) {
-    const { SLOTS } = getMealsDb();
     const todayDow = new Date().getDay();
     const dateIso = isoDateForDayIndex(selectedDayIndex);
     const isToday = selectedDayIndex === todayDow;
     const dayMeta = WEEK_ORDER.find(d => d.dayIndex === selectedDayIndex) || WEEK_ORDER[0];
-    const dayPlan = n.weekPlan[selectedDayIndex] || {};
     const dayLog = getDayLog(n, dateIso);
+    const daySlots = resolveDaySlots(n, selectedDayIndex, targets);
 
-    let plannedTotalKcal = 0, plannedTotalP = 0, plannedTotalCost = 0;
-    const scaledBySlot = {};
-    SLOTS.forEach(s => {
-      const m = scaleMeal(getMealById(dayPlan[s.id]), targets.scaleFactor);
-      scaledBySlot[s.id] = m;
-      if (m) {
-        plannedTotalKcal += m.kcal;
-        plannedTotalP += m.p;
-        plannedTotalCost += m.estCost;
+    let myPlannedKcal = 0, myPlannedP = 0, myPlannedCost = 0;
+    let herPlannedKcal = 0, herPlannedCost = 0;
+    daySlots.forEach(entry => {
+      if (entry.myMeal) {
+        myPlannedKcal += entry.myMeal.kcal;
+        myPlannedP += entry.myMeal.p;
+        myPlannedCost += entry.myMeal.estCost;
+      }
+      if (entry.partnerMeal) {
+        herPlannedKcal += entry.partnerMeal.kcal;
+        herPlannedCost += entry.partnerMeal.estCost;
       }
     });
 
+    const adviceCls = targets.coachAdvice.level === 'warn'
+      ? 'cal-advice-warn'
+      : targets.coachAdvice.level === 'info'
+        ? 'cal-advice-info'
+        : 'cal-advice-ok';
+
     return `
+      <!-- 1. OBJECTIF CALORIES LIBRE + RYTHME (OMAD / 16-8 / 3 / 4) + MODE COUPLE -->
+      <section class="card card-compact stack-sm">
+        <div class="row-between" style="gap:6px;">
+          <div>
+            <div class="eyebrow">Objectif calories / jour</div>
+            <div class="text-xs muted tabular" style="font-size:11px;">Reco coach : <strong>${targets.coachKcal} kcal</strong> · Maintien : ${targets.tdee}</div>
+          </div>
+          ${targets.isCustomKcal ? `
+            <button id="btn-reset-kcal" type="button" class="btn-ghost" style="padding:5px 9px; font-size:11px; white-space:nowrap;">
+              ↺ Reco (${targets.coachKcal})
+            </button>
+          ` : `<span class="badge badge-success" style="font-size:10px;">Auto coach</span>`}
+        </div>
+
+        <div class="cal-control-row">
+          <button id="btn-kcal-minus" type="button" class="stepper-btn" style="width:36px; height:36px; font-size:16px;" aria-label="Diminuer de 50 kcal">−50</button>
+          <div class="cal-input-wrap">
+            <input id="input-custom-kcal" type="number" min="1000" max="4500" step="50" class="form-input tabular cal-num-input" value="${targets.targetKcal}" aria-label="Objectif calories par jour" />
+            <span class="text-xs muted" style="font-weight:800;">kcal / j</span>
+          </div>
+          <button id="btn-kcal-plus" type="button" class="stepper-btn" style="width:36px; height:36px; font-size:16px;" aria-label="Augmenter de 50 kcal">+50</button>
+        </div>
+
+        <div class="cal-advice-box ${adviceCls}">
+          ${escapeHtml(targets.coachAdvice.text)}
+        </div>
+
+        <!-- RYTHME ALIMENTAIRE -->
+        <div class="stack-sm" style="gap:5px; padding-top:4px; border-top:1px solid var(--border);">
+          <div class="eyebrow" style="font-size:10px;">Ton rythme de repas</div>
+          <div class="rhythm-grid">
+            ${RHYTHMS.map(r => `
+              <button type="button" class="chip rhythm-btn ${n.mealRhythm === r.id ? 'active' : ''}" data-rhythm="${r.id}" style="padding:7px 6px; font-size:11px; text-align:center;">
+                ${r.icon} ${r.label}
+              </button>
+            `).join('')}
+          </div>
+          ${n.mealRhythm === 'omad' ? `
+            <div class="text-xs muted" style="font-size:11px;">
+              ⚡ <strong>Mode OMAD actif</strong> : ton apport (${targets.targetKcal} kcal) est concentré sur <strong>1 grand plat principal + 1 complément protéiné</strong> pris au même repas.
+            </div>
+          ` : ''}
+        </div>
+
+        <!-- MODE COUPLE + PARTAGE MENU & COURSES SANS SPORT -->
+        <div class="grid-2" style="gap:6px; padding-top:6px; border-top:1px solid var(--border);">
+          <button id="btn-toggle-couple" type="button" class="btn ${n.coupleMode ? 'btn-primary' : 'btn-ghost'}" style="padding:9px 8px; font-size:11.5px;">
+            👫 Mode Couple ${n.coupleMode ? 'ON ✓' : 'OFF'}
+          </button>
+          <button id="btn-share-meal-link" type="button" class="btn-ghost" style="padding:9px 8px; font-size:11.5px; border-color:rgba(56,189,248,0.45); color:#7dd3fc;">
+            📲 Partager repas
+          </button>
+        </div>
+
+        ${n.coupleMode ? `
+          <div class="couple-panel stack-sm">
+            <div class="row-between" style="gap:6px;">
+              <div>
+                <div class="eyebrow" style="font-size:10px; color:#c4b5fd;">Cuisine ensemble · 1 seule casserole</div>
+                <div class="text-xs muted" style="font-size:11px;">Quand cuisinez-vous le plat commun ?</div>
+              </div>
+              <span class="badge couple-pill" style="font-size:10px;">Toi + Elle</span>
+            </div>
+
+            <div class="grid-2" style="gap:6px;">
+              <button type="button" class="shared-slot-btn ${n.sharedMealSlot === 'lunch' ? 'active' : ''}" data-sslot="lunch">
+                ☀️ Repas commun : Midi
+              </button>
+              <button type="button" class="shared-slot-btn ${n.sharedMealSlot === 'dinner' ? 'active' : ''}" data-sslot="dinner">
+                🌙 Repas commun : Soir
+              </button>
+            </div>
+
+            <div class="row-between" style="gap:8px; padding-top:4px; border-top:1px dashed rgba(167,139,250,0.3);">
+              <div class="min-w-0">
+                <div class="text-xs" style="font-weight:800;">👩 Ses calories / jour</div>
+                <div class="text-xs muted" style="font-size:10.5px;">Ajuste ses portions & les courses</div>
+              </div>
+              <div class="stepper" style="padding:3px;">
+                <button id="btn-pkcal-minus" type="button" class="stepper-btn" style="width:28px; height:28px; font-size:14px;">−</button>
+                <span class="stepper-val tabular" style="font-size:12px; min-width:62px;">${n.partnerKcal} kcal</span>
+                <button id="btn-pkcal-plus" type="button" class="stepper-btn" style="width:28px; height:28px; font-size:14px;">+</button>
+              </div>
+            </div>
+
+            <div class="stack-sm" style="gap:4px;">
+              <div class="text-xs muted" style="font-size:10.5px; font-weight:700;">Son rythme à elle :</div>
+              <div style="display:flex; flex-wrap:wrap; gap:5px;">
+                ${RHYTHMS.map(r => `
+                  <button type="button" class="chip partner-rhythm-btn ${n.partnerRhythm === r.id ? 'active' : ''}" data-prhythm="${r.id}" style="padding:4px 8px; font-size:10.5px;">
+                    ${r.icon} ${r.short}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="text-xs muted" style="font-size:10.5px; line-height:1.35;">
+              💡 Elle peut basculer <strong>Midi ↔ Soir</strong> en 1 clic selon l’heure où elle cuisine. Ses repas en solo sont comptés pour <strong>1 pers.</strong> dans les courses (0 gaspillage), et votre lien <strong>📲 Partager repas</strong> n’envoie <strong>que les menus & courses</strong> (chacun garde son propre sport).
+            </div>
+          </div>
+        ` : ''}
+
+        ${lastPlanToast ? `<div class="coach-banner badge-success" style="font-size:11.5px;">${escapeHtml(lastPlanToast)}</div>` : ''}
+      </section>
+
+      <!-- 2. FILTRES MENU MALIN -->
       <div class="card card-compact stack-sm">
         <div class="row-between">
           <span class="eyebrow">Menu malin · 0 gaspillage</span>
@@ -1079,17 +1472,19 @@ window.FORGE_NUTRITION = (() => {
         </div>
       </div>
 
+      <!-- 3. SÉLECTEUR DE JOUR -->
       <div class="day-strip">
         ${WEEK_ORDER.map(d => {
           const dIso = isoDateForDayIndex(d.dayIndex);
           const dLog = n.eatenByDate[dIso];
+          const mySlotsCount = resolveDaySlots(n, d.dayIndex, targets).filter(e => Boolean(e.myMeal)).length;
           const eatenCount = dLog ? Object.values(dLog.planned || {}).filter(Boolean).length : 0;
           const active = d.dayIndex === selectedDayIndex;
           const todayCls = d.dayIndex === todayDow ? 'is-today' : '';
           return `
             <button type="button" class="day-pill nutrition-day-btn ${active ? 'active' : ''} ${todayCls}" data-day="${d.dayIndex}">
               <span>${d.short}</span>
-              <span class="day-dot" style="background:${eatenCount >= 4 ? 'var(--success)' : eatenCount > 0 ? 'var(--warning)' : (d.dayIndex === todayDow ? 'var(--primary)' : 'var(--border-strong)')};"></span>
+              <span class="day-dot" style="background:${mySlotsCount > 0 && eatenCount >= mySlotsCount ? 'var(--success)' : eatenCount > 0 ? 'var(--warning)' : (d.dayIndex === todayDow ? 'var(--primary)' : 'var(--border-strong)')};"></span>
             </button>
           `;
         }).join('')}
@@ -1098,50 +1493,90 @@ window.FORGE_NUTRITION = (() => {
       <div class="row-between" style="padding:0 2px;">
         <div class="min-w-0">
           <div class="h3">${dayMeta.full} ${isToday ? '<span class="badge" style="margin-left:6px; font-size:10px; padding:2px 7px;">Aujourd’hui</span>' : ''}</div>
-          <div class="text-xs muted tabular">~${plannedTotalKcal} kcal · ${plannedTotalP} g prot · ~${formatEuro(plannedTotalCost)}/pers</div>
+          <div class="text-xs muted tabular">
+            Toi : ~${myPlannedKcal} kcal · ${myPlannedP} g prot
+            ${n.coupleMode ? ` · Elle : ~${herPlannedKcal} kcal` : ` · ~${formatEuro(myPlannedCost)}/j`}
+          </div>
         </div>
         <button id="btn-go-grocery" type="button" class="btn-ghost" style="padding:6px 10px; font-size:11px; white-space:nowrap;">🛒 Courses →</button>
       </div>
 
+      <!-- 4. CARTES REPAS DU JOUR (ADAPTÉES OMAD & MODE COUPLE) -->
       <div class="stack-sm">
-        ${SLOTS.map(slot => {
-          const meal = scaledBySlot[slot.id];
-          if (!meal) return '';
-          const eaten = Boolean(dayLog.planned[slot.id]);
+        ${daySlots.map(entry => {
+          const { slot, baseMeal, myMeal, partnerMeal, mode, isSharedMain, isOmadMain, isOmadSide, combinedIngredients } = entry;
+          const displayMeal = myMeal || partnerMeal;
+          if (!displayMeal) return '';
+          const eaten = Boolean(myMeal && dayLog.planned[slot.id]);
           const expKey = `${selectedDayIndex}:${slot.id}`;
           const isOpen = expandedMeals.has(expKey);
+
+          let slotBadgeText = `${slot.icon} ${slot.label}`;
+          if (isOmadMain) slotBadgeText = `⚡ Repas OMAD (${slot.id === 'lunch' ? 'Midi' : 'Soir'})`;
+          else if (isOmadSide) slotBadgeText = `🍮 Complément OMAD (même repas)`;
+
+          const cardClass = eaten
+            ? 'is-eaten'
+            : mode === 'both'
+              ? 'is-couple-shared'
+              : mode === 'partner'
+                ? 'is-partner-only'
+                : '';
+
           return `
-            <article class="card card-compact meal-card ${eaten ? 'is-eaten' : ''}">
+            <article class="card card-compact meal-card ${cardClass}">
               <div class="meal-card-top">
-                ${meal.img ? `
-                  <button type="button" class="meal-thumb-btn meal-recipe-btn" data-exp="${expKey}" aria-label="Voir la photo et la recette de ${escapeHtml(meal.name)}">
-                    <img src="${escapeHtml(meal.img)}" alt="${escapeHtml(meal.name)}" class="meal-thumb-img" loading="lazy" decoding="async" />
+                ${baseMeal.img ? `
+                  <button type="button" class="meal-thumb-btn meal-recipe-btn" data-exp="${expKey}" aria-label="Voir la photo et la recette de ${escapeHtml(baseMeal.name)}">
+                    <img src="${escapeHtml(baseMeal.img)}" alt="${escapeHtml(baseMeal.name)}" class="meal-thumb-img" loading="lazy" decoding="async" />
                   </button>
                 ` : ''}
                 <div class="min-w-0" style="flex:1;">
                   <div class="row-between" style="gap:6px; align-items:center; margin-bottom:4px;">
-                    <span class="badge" style="font-size:10px; padding:2px 7px;">${slot.icon} ${slot.label}</span>
-                    <button type="button" class="meal-check-btn ${eaten ? 'done' : ''}" data-slot="${slot.id}" title="${eaten ? 'Retirer du journal' : 'Marquer comme mangé'}">
-                      ${eaten ? '✓ Mangé' : '+ Mangé'}
-                    </button>
+                    <span class="badge" style="font-size:10px; padding:2px 7px;">${slotBadgeText}</span>
+                    ${myMeal ? `
+                      <button type="button" class="meal-check-btn ${eaten ? 'done' : ''}" data-slot="${slot.id}" title="${eaten ? 'Retirer du journal' : 'Marquer ta part comme mangée'}">
+                        ${eaten ? '✓ Mangé' : '+ Mangé'}
+                      </button>
+                    ` : `
+                      <span class="couple-tag-her">👩 Pour elle</span>
+                    `}
                   </div>
-                  <div class="text-sm" style="font-weight:800; line-height:1.28;">${escapeHtml(meal.name)}</div>
-                  <div class="meal-macros-line tabular">
-                    <span style="color:var(--fg); font-weight:800;">${meal.kcal} kcal</span>
-                    <span>•</span>
-                    <span style="color:#4ade80; font-weight:700;">P ${meal.p}g</span>
-                    <span>G ${meal.c}g</span>
-                    <span>L ${meal.f}g</span>
-                  </div>
+
+                  ${n.coupleMode && mode === 'both' ? `
+                    <div class="couple-shared-ribbon">
+                      👫 ${isSharedMain ? 'Cuisiné ensemble (1 casserole)' : 'Commun Toi + Elle'}
+                    </div>
+                  ` : ''}
+
+                  <div class="text-sm" style="font-weight:800; line-height:1.28;">${escapeHtml(baseMeal.name)}</div>
+
+                  ${mode === 'both' ? `
+                    <div class="meal-macros-line tabular">
+                      <span style="color:var(--fg); font-weight:800;">Toi : ${myMeal.kcal} kcal</span>
+                      <span style="color:#4ade80; font-weight:700;">P ${myMeal.p}g</span>
+                      <span>·</span>
+                      <span style="color:#c4b5fd; font-weight:800;">Elle : ${partnerMeal.kcal} kcal</span>
+                    </div>
+                  ` : `
+                    <div class="meal-macros-line tabular">
+                      <span style="color:var(--fg); font-weight:800;">${displayMeal.kcal} kcal</span>
+                      <span>•</span>
+                      <span style="color:#4ade80; font-weight:700;">P ${displayMeal.p}g</span>
+                      <span>G ${displayMeal.c}g</span>
+                      <span>L ${displayMeal.f}g</span>
+                    </div>
+                  `}
+
                   <div class="text-xs muted tabular" style="font-size:11px; margin-top:2px;">
-                    ⏱ ${meal.prepMin} min · ~${formatEuro(meal.estCost)}/pers
+                    ⏱ ${baseMeal.prepMin} min · ~${formatEuro(mode === 'both' ? (myMeal.estCost + partnerMeal.estCost) : displayMeal.estCost)}${mode === 'both' ? ' (les 2)' : ' (1 pers.)'}
                   </div>
                 </div>
               </div>
 
               <div class="row-between" style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border); gap:6px;">
                 <button type="button" class="btn-ghost meal-recipe-btn" data-exp="${expKey}" style="padding:6px 10px; font-size:11px; flex:1;">
-                  ${isOpen ? '▲ Masquer la recette' : '📖 Photo & recette'}
+                  ${isOpen ? '▲ Masquer la recette' : (mode === 'both' ? '🍲 Quantités cuisine (Toi + Elle)' : '📖 Photo & recette')}
                 </button>
                 <button type="button" class="btn-ghost meal-swap-btn" data-slot="${slot.id}" style="padding:6px 10px; font-size:11px;">
                   🎲 Changer
@@ -1150,19 +1585,44 @@ window.FORGE_NUTRITION = (() => {
 
               ${isOpen ? `
                 <div class="subpanel stack-sm" style="margin-top:10px; padding:10px;">
-                  ${meal.img ? `<img src="${escapeHtml(meal.img)}" alt="${escapeHtml(meal.name)}" class="meal-hero-photo" loading="lazy" decoding="async" />` : ''}
-                  <div class="eyebrow" style="font-size:10px;">Ingrédients (dosés pour 1 pers.)</div>
-                  <ul class="meal-ing-list">
-                    ${meal.ingredients.map(ing => `
-                      <li>
-                        <span>${escapeHtml(ing.name)}</span>
-                        <strong class="tabular">${escapeHtml(formatQty(ing.scaledQty, ing.unit))}</strong>
-                      </li>
-                    `).join('')}
-                  </ul>
+                  ${baseMeal.img ? `<img src="${escapeHtml(baseMeal.img)}" alt="${escapeHtml(baseMeal.name)}" class="meal-hero-photo" loading="lazy" decoding="async" />` : ''}
+                  ${mode === 'both' && combinedIngredients ? `
+                    <div class="row-between">
+                      <div class="eyebrow" style="font-size:10px; color:#c4b5fd;">🍲 Total à cuisiner ensemble (1 casserole)</div>
+                      <span class="text-xs muted tabular" style="font-size:10.5px;">Toi + Elle</span>
+                    </div>
+                    <ul class="meal-ing-list">
+                      ${combinedIngredients.map(ing => `
+                        <li style="flex-direction:column; align-items:stretch; gap:2px;">
+                          <div class="row-between">
+                            <span style="font-weight:700;">${escapeHtml(ing.name)}</span>
+                            <strong class="tabular" style="color:var(--fg);">${escapeHtml(formatQty(ing.totalQty, ing.unit))}</strong>
+                          </div>
+                          <div class="plating-split tabular">
+                            <span>🍽️ Service →</span>
+                            <strong>Toi : ${escapeHtml(formatQty(ing.myQty, ing.unit))}</strong>
+                            <span>·</span>
+                            <span style="color:#c4b5fd; font-weight:700;">Elle : ${escapeHtml(formatQty(ing.herQty, ing.unit))}</span>
+                          </div>
+                        </li>
+                      `).join('')}
+                    </ul>
+                  ` : `
+                    <div class="eyebrow" style="font-size:10px;">
+                      ${mode === 'partner' ? 'Ingrédients (pour elle · 1 pers.)' : `Ingrédients (dosés pour toi · ${displayMeal.kcal} kcal)`}
+                    </div>
+                    <ul class="meal-ing-list">
+                      ${displayMeal.ingredients.map(ing => `
+                        <li>
+                          <span>${escapeHtml(ing.name)}</span>
+                          <strong class="tabular">${escapeHtml(formatQty(ing.scaledQty, ing.unit))}</strong>
+                        </li>
+                      `).join('')}
+                    </ul>
+                  `}
                   <div class="eyebrow" style="font-size:10px; margin-top:4px;">Préparation rapide</div>
                   <ol class="meal-steps-list">
-                    ${meal.steps.map(st => `<li>${escapeHtml(st)}</li>`).join('')}
+                    ${baseMeal.steps.map(st => `<li>${escapeHtml(st)}</li>`).join('')}
                   </ol>
                 </div>
               ` : ''}
@@ -1326,10 +1786,11 @@ window.FORGE_NUTRITION = (() => {
 
   function renderGrocerySubTab(ctx, n, targets) {
     const { INGREDIENT_SWAPS, INGREDIENT_PRICES, FRENCH_STORES, computePackPurchase } = getMealsDb();
-    const groups = buildGroceryList(n, targets.scaleFactor);
+    const groups = buildGroceryList(n, targets);
     const totalItems = groups.reduce((s, g) => s + g.items.length, 0);
     const checkedItems = groups.reduce((s, g) => s + g.items.filter(it => n.groceryChecked[it.key]).length, 0);
     const persons = groups.persons;
+    const personsLabel = n.coupleMode ? '👫 Couple (Toi + Elle)' : `${persons} pers.`;
     const weeklyTotal = groups.totalCost; // fresh + monthly/4
     const monthlyProjection = Math.round(weeklyTotal * 4);
     const budgetTarget = n.groceryScope === '3days' ? Math.round((n.weeklyBudget * 3) / 7) : n.weeklyBudget;
@@ -1347,7 +1808,7 @@ window.FORGE_NUTRITION = (() => {
       <section class="card card-compact stack-sm">
         <div class="row-between">
           <div>
-            <div class="eyebrow">Budget réel · ${persons} pers. (${totalItems} articles)</div>
+            <div class="eyebrow">Budget réel · ${personsLabel} (${totalItems} articles)</div>
             <div class="h3 tabular" style="margin-top:2px;">
               ~${formatEuro(weeklyTotal)}<span class="muted" style="font-size:12px; font-weight:700;">/sem · ~${monthlyProjection} €/mois</span>
             </div>
@@ -1374,14 +1835,24 @@ window.FORGE_NUTRITION = (() => {
         </div>
 
         <div class="grid-2" style="gap:8px;">
-          <div class="subpanel stack-sm" style="padding:8px; gap:5px;">
-            <span class="text-xs muted" style="font-weight:700; font-size:11px;">👥 Personnes</span>
-            <div class="stepper" style="padding:3px;">
-              <button id="btn-pers-minus" type="button" class="stepper-btn" style="width:28px; height:28px; font-size:15px;">−</button>
-              <span class="stepper-val tabular" style="font-size:13px; min-width:44px;">${persons} pers.</span>
-              <button id="btn-pers-plus" type="button" class="stepper-btn" style="width:28px; height:28px; font-size:15px;">+</button>
+          ${n.coupleMode ? `
+            <div class="subpanel stack-sm" style="padding:8px; gap:4px; border-color:rgba(167,139,250,0.4);">
+              <span class="text-xs" style="font-weight:800; font-size:11px; color:#c4b5fd;">👫 Mode Couple exact</span>
+              <div class="text-xs muted tabular" style="font-size:10.5px; line-height:1.25;">
+                Toi ${targets.targetKcal} · Elle ${n.partnerKcal} kcal<br/>
+                Commun : <strong>${n.sharedMealSlot === 'lunch' ? '☀️ Midi' : '🌙 Soir'}</strong>
+              </div>
             </div>
-          </div>
+          ` : `
+            <div class="subpanel stack-sm" style="padding:8px; gap:5px;">
+              <span class="text-xs muted" style="font-weight:700; font-size:11px;">👥 Personnes</span>
+              <div class="stepper" style="padding:3px;">
+                <button id="btn-pers-minus" type="button" class="stepper-btn" style="width:28px; height:28px; font-size:15px;">−</button>
+                <span class="stepper-val tabular" style="font-size:13px; min-width:44px;">${persons} pers.</span>
+                <button id="btn-pers-plus" type="button" class="stepper-btn" style="width:28px; height:28px; font-size:15px;">+</button>
+              </div>
+            </div>
+          `}
           <div class="subpanel stack-sm" style="padding:8px; gap:5px;">
             <span class="text-xs muted" style="font-weight:700; font-size:11px;">💰 Budget / sem.</span>
             <div class="stepper" style="padding:3px;">
@@ -1550,9 +2021,10 @@ window.FORGE_NUTRITION = (() => {
               <button type="button" class="chip grocery-scope-btn ${n.groceryScope === '3days' ? 'active' : ''}" data-scope="3days" style="padding:4px 8px; font-size:11px;">3j</button>
             </div>
           </div>
-          <div class="grid-2" style="gap:6px;">
-            <button id="btn-share-grocery" type="button" class="btn btn-primary" style="padding:9px; font-size:12px;">📋 Copier / Partager</button>
-            <button id="btn-uncheck-grocery" type="button" class="btn-ghost" style="padding:9px; font-size:12px;">↺ Tout décocher</button>
+          <div style="display:flex; gap:6px;">
+            <button id="btn-share-grocery" type="button" class="btn btn-primary" style="flex:1; padding:9px 8px; font-size:11.5px;">📋 Liste texte</button>
+            <button id="btn-share-meal-link-groc" type="button" class="btn-ghost" style="flex:1; padding:9px 8px; font-size:11.5px; border-color:rgba(56,189,248,0.45); color:#7dd3fc;">📲 Lien Repas</button>
+            <button id="btn-uncheck-grocery" type="button" class="btn-ghost" style="padding:9px 10px; font-size:11.5px;" title="Tout décocher">↺</button>
           </div>
         </div>
 
@@ -1657,12 +2129,14 @@ window.FORGE_NUTRITION = (() => {
     const todayIso = ctx.todayIsoKey();
     const todayDow = new Date().getDay();
     const todayLog = getDayLog(n, todayIso);
-    const { SLOTS } = getMealsDb();
-
-    const plannedTodayItems = SLOTS.filter(s => todayLog.planned[s.id]).map(s => {
-      const m = scaleMeal(getMealById((n.weekPlan[todayDow] || {})[s.id]), targets.scaleFactor);
-      return m ? { slotId: s.id, label: s.label, icon: s.icon, ...m } : null;
-    }).filter(Boolean);
+    const plannedTodayItems = resolveDaySlots(n, todayDow, targets)
+      .filter(entry => entry.myMeal && todayLog.planned[entry.slot.id])
+      .map(entry => ({
+        slotId: entry.slot.id,
+        label: entry.slot.label,
+        icon: entry.slot.icon,
+        ...entry.myMeal
+      }));
 
     return `
       <!-- 1. PHOTO SCANNER (GEMINI VISION AI) -->
@@ -1884,6 +2358,42 @@ window.FORGE_NUTRITION = (() => {
   /* ============================================================
      MAIN RENDER & EVENT BINDINGS
      ============================================================ */
+  async function triggerShareMealLink(n, targets, onStatus) {
+    const url = buildMealShareUrl(n);
+    const groups = buildGroceryList(n, targets);
+    const rhythmObj = RHYTHMS.find(r => r.id === n.mealRhythm) || RHYTHMS[3];
+    const sharedText = n.sharedMealSlot === 'lunch' ? '☀️ Midi' : '🌙 Soir';
+    const summaryLines = [
+      `🍽️ FORGE — Menu & Courses de la semaine`,
+      n.coupleMode
+        ? `👫 Mode Couple · Repas commun : ${sharedText} (Toi ${targets.targetKcal} kcal · Elle ${n.partnerKcal} kcal)`
+        : `⚡ ${rhythmObj.label} · ${targets.targetKcal} kcal/j`,
+      `🛒 Budget courses : ~${formatEuro(groups.totalCost)}/sem (Frais ${formatEuro(groups.freshTotal)} + Stock mois ÷4 ${formatEuro(groups.monthlyAmortizedWeek)})`,
+      `🔒 Lien Repas & Courses uniquement (ton programme sport ne change pas) :`,
+      url
+    ].join('\n');
+
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'Menu & Courses FORGE', text: summaryLines });
+        onStatus('📲 Lien « Menu & Courses » partagé (0 donnée sport envoyée) !');
+        return;
+      }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+    }
+
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(summaryLines);
+        onStatus('📋 Lien « Menu & Courses » copié ! Colle-le sur WhatsApp (0 donnée sport partagée).');
+        return;
+      }
+    } catch (e) {}
+
+    onStatus(`🔗 Lien prêt : ${url.slice(0, 64)}…`);
+  }
+
   function renderNutritionView(ctx) {
     stopBarcodeCamera();
     const n = ensureNutritionState(ctx.appState);
@@ -1892,18 +2402,45 @@ window.FORGE_NUTRITION = (() => {
     const goalShort = goal.short || goal.label || 'Objectif';
     const todayDow = new Date().getDay();
     const todayIso = ctx.todayIsoKey();
-    const todayConsumed = computeDayConsumed(n, todayDow, todayIso, targets.scaleFactor);
+    const todayConsumed = computeDayConsumed(n, todayDow, todayIso, targets);
     const remainKcal = targets.targetKcal - todayConsumed.kcal;
+    const rhythmObj = RHYTHMS.find(r => r.id === n.mealRhythm) || RHYTHMS[3];
 
     ctx.headerTitleEl.textContent = 'Repas';
-    ctx.headerSubtitleEl.textContent = `${goalShort} · ${targets.targetKcal} kcal/j`;
+    ctx.headerSubtitleEl.textContent = `${targets.targetKcal} kcal/j · ${rhythmObj.short}${n.coupleMode ? ' · 👫 Couple' : ''}`;
     ctx.setNavState('nutrition', true);
 
+    const importBannerHtml = pendingMealImport ? (() => {
+      const imp = pendingMealImport;
+      const impSlotLabel = imp.ss === 'lunch' ? '☀️ Midi' : '🌙 Soir';
+      const impBudget = imp.b ? `${imp.b} €/sem` : '70 €/sem';
+      return `
+        <section class="card card-compact stack-sm share-import-banner">
+          <div class="row-between">
+            <span class="eyebrow" style="color:#7dd3fc;">📲 Menu & Courses reçus !</span>
+            <span class="badge" style="font-size:10px;">${imp.cm ? `👫 Couple · ${impSlotLabel}` : '🍽️ Menu 7j'}</span>
+          </div>
+          <div class="text-xs" style="line-height:1.4;">
+            <strong>Veux-tu importer ce menu 7j et cette liste de courses</strong> (budget ${escapeHtml(impBudget)}${imp.cm ? `, repas commun : ${impSlotLabel}` : ''}) ?
+          </div>
+          <div class="text-xs muted" style="font-size:11px;">
+            🔒 <strong>Sport 100 % séparé</strong> : ton programme d’entraînement, ton profil et tes séances ne seront PAS modifiés.
+          </div>
+          <div class="grid-2" style="gap:6px;">
+            <button id="btn-accept-meal-import" type="button" class="btn btn-success" style="padding:9px; font-size:12px;">✓ Importer repas & courses</button>
+            <button id="btn-ignore-meal-import" type="button" class="btn-ghost" style="padding:9px; font-size:12px;">✕ Ignorer</button>
+          </div>
+        </section>
+      `;
+    })() : '';
+
     ctx.mainEl.innerHTML = `
+      ${importBannerHtml}
+
       <section class="card stack-sm">
         <div class="row-between">
           <div>
-            <div class="eyebrow">Bilan du jour · ${escapeHtml(goalShort)}</div>
+            <div class="eyebrow">Bilan du jour · ${escapeHtml(goalShort)}${n.mealRhythm === 'omad' ? ' · ⚡ OMAD' : ''}</div>
             <div class="h2 tabular" style="margin-top:2px;">
               ${todayConsumed.kcal} <span class="muted" style="font-size:14px; font-weight:700;">/ ${targets.targetKcal} kcal</span>
             </div>
@@ -1937,16 +2474,150 @@ window.FORGE_NUTRITION = (() => {
   }
 
   function bindNutritionEvents(ctx, n, targets) {
+    // Incoming #mealshare= import banner actions
+    const acceptImpBtn = document.getElementById('btn-accept-meal-import');
+    const ignoreImpBtn = document.getElementById('btn-ignore-meal-import');
+    if (acceptImpBtn && pendingMealImport) {
+      acceptImpBtn.addEventListener('click', () => {
+        applyMealSharePayload(n, pendingMealImport);
+        pendingMealImport = null;
+        clearMealShareHash();
+        lastPlanToast = '✅ Menu 7j & courses importés ! Ton sport et ton profil n’ont pas bougé.';
+        ctx.saveState();
+        renderNutritionView(ctx);
+      });
+    }
+    if (ignoreImpBtn) {
+      ignoreImpBtn.addEventListener('click', () => {
+        pendingMealImport = null;
+        clearMealShareHash();
+        renderNutritionView(ctx);
+      });
+    }
+
     document.querySelectorAll('.subtab-btn[data-subtab]').forEach(btn => {
       btn.addEventListener('click', () => {
         activeSubTab = btn.dataset.subtab;
         lastBudgetToast = '';
+        lastPlanToast = '';
         renderNutritionView(ctx);
       });
     });
 
     /* --- PLAN 7J --- */
     if (activeSubTab === 'plan') {
+      // Free daily calorie target controls
+      const kcalMinus = document.getElementById('btn-kcal-minus');
+      const kcalPlus = document.getElementById('btn-kcal-plus');
+      const kcalInput = document.getElementById('input-custom-kcal');
+      const kcalReset = document.getElementById('btn-reset-kcal');
+
+      if (kcalMinus) {
+        kcalMinus.addEventListener('click', () => {
+          n.customKcal = Math.max(1000, Math.round((targets.targetKcal - 50) / 50) * 50);
+          lastPlanToast = '';
+          ctx.saveState();
+          renderNutritionView(ctx);
+        });
+      }
+      if (kcalPlus) {
+        kcalPlus.addEventListener('click', () => {
+          n.customKcal = Math.min(4500, Math.round((targets.targetKcal + 50) / 50) * 50);
+          lastPlanToast = '';
+          ctx.saveState();
+          renderNutritionView(ctx);
+        });
+      }
+      if (kcalInput) {
+        kcalInput.addEventListener('change', () => {
+          const v = Math.round(Number(kcalInput.value));
+          if (!Number.isNaN(v) && v >= 1000 && v <= 4500) {
+            n.customKcal = v;
+            lastPlanToast = '';
+            ctx.saveState();
+            renderNutritionView(ctx);
+          }
+        });
+      }
+      if (kcalReset) {
+        kcalReset.addEventListener('click', () => {
+          n.customKcal = null;
+          lastPlanToast = `↺ Retour à la recommandation coach (${targets.coachKcal} kcal/j).`;
+          ctx.saveState();
+          renderNutritionView(ctx);
+        });
+      }
+
+      // Eating rhythm selector (OMAD / 16-8 / 3 / 4)
+      document.querySelectorAll('.rhythm-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          n.mealRhythm = btn.dataset.rhythm;
+          lastPlanToast = '';
+          ctx.saveState();
+          renderNutritionView(ctx);
+        });
+      });
+
+      // Couple mode toggle + Midi/Soir switch + partner settings
+      const coupleBtn = document.getElementById('btn-toggle-couple');
+      if (coupleBtn) {
+        coupleBtn.addEventListener('click', () => {
+          n.coupleMode = !n.coupleMode;
+          lastPlanToast = n.coupleMode
+            ? '👫 Mode Couple activé : 1 seule casserole au repas commun, et ses autres repas comptés pour 1 pers. !'
+            : '';
+          ctx.saveState();
+          renderNutritionView(ctx);
+        });
+      }
+
+      document.querySelectorAll('.shared-slot-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          n.sharedMealSlot = btn.dataset.sslot === 'lunch' ? 'lunch' : 'dinner';
+          lastPlanToast = n.sharedMealSlot === 'lunch'
+            ? '☀️ Repas commun basculé sur le MIDI — portions & cuisine mises à jour !'
+            : '🌙 Repas commun basculé sur le SOIR — portions & cuisine mises à jour !';
+          ctx.saveState();
+          renderNutritionView(ctx);
+        });
+      });
+
+      const pkMinus = document.getElementById('btn-pkcal-minus');
+      const pkPlus = document.getElementById('btn-pkcal-plus');
+      if (pkMinus) {
+        pkMinus.addEventListener('click', () => {
+          n.partnerKcal = Math.max(1000, n.partnerKcal - 50);
+          ctx.saveState();
+          renderNutritionView(ctx);
+        });
+      }
+      if (pkPlus) {
+        pkPlus.addEventListener('click', () => {
+          n.partnerKcal = Math.min(3500, n.partnerKcal + 50);
+          ctx.saveState();
+          renderNutritionView(ctx);
+        });
+      }
+
+      document.querySelectorAll('.partner-rhythm-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          n.partnerRhythm = btn.dataset.prhythm;
+          ctx.saveState();
+          renderNutritionView(ctx);
+        });
+      });
+
+      // Share Meal & Grocery-Only Link (#mealshare=)
+      const shareMealBtn = document.getElementById('btn-share-meal-link');
+      if (shareMealBtn) {
+        shareMealBtn.addEventListener('click', () => {
+          triggerShareMealLink(n, targets, msg => {
+            lastPlanToast = msg;
+            renderNutritionView(ctx);
+          });
+        });
+      }
+
       document.querySelectorAll('.diet-filter-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           const key = btn.dataset.filter;
@@ -2080,7 +2751,7 @@ window.FORGE_NUTRITION = (() => {
       const togglePantryAllBtn = document.getElementById('btn-toggle-pantry-all');
       if (togglePantryAllBtn) {
         togglePantryAllBtn.addEventListener('click', () => {
-          const groups = buildGroceryList(n, targets.scaleFactor);
+          const groups = buildGroceryList(n, targets);
           const turnOff = groups.pantryCount > 0 && groups.ownedPantryCount >= groups.pantryCount;
           groups.forEach(g => {
             g.items.forEach(it => {
@@ -2102,7 +2773,7 @@ window.FORGE_NUTRITION = (() => {
       const optBtn = document.getElementById('btn-optimize-budget');
       if (optBtn) {
         optBtn.addEventListener('click', () => {
-          const res = optimizeGroceryBudget(n, targets.scaleFactor);
+          const res = optimizeGroceryBudget(n, targets);
           lastBudgetToast = res.swappedCount > 0
             ? `⚡ ${res.swappedCount} article(s) optimisés éco/Halal (−${formatEuro(res.savedTotal)} économisés) !`
             : '✓ Ta liste est déjà au tarif le plus économique ! Pense aussi à l’onglet « 📦 Stock Mois » pour acheter en gros.';
@@ -2242,7 +2913,7 @@ window.FORGE_NUTRITION = (() => {
       const compareAllBtn = document.getElementById('btn-compare-openprices');
       if (compareAllBtn) {
         compareAllBtn.addEventListener('click', async () => {
-          const groups = buildGroceryList(n, targets.scaleFactor);
+          const groups = buildGroceryList(n, targets);
           const tags = [...new Set(groups.flatMap(g => g.items.map(it => it.opTag)).filter(Boolean))].slice(0, 12);
           compareAllBusy = true;
           renderNutritionView(ctx);
@@ -2414,9 +3085,9 @@ window.FORGE_NUTRITION = (() => {
       const shareBtn = document.getElementById('btn-share-grocery');
       if (shareBtn) {
         shareBtn.addEventListener('click', async () => {
-          const groups = buildGroceryList(n, targets.scaleFactor);
+          const groups = buildGroceryList(n, targets);
           const lines = [
-            `🛒 LISTE DE COURSES FORGE (${groups.persons} pers.)`,
+            `🛒 LISTE DE COURSES FORGE (${n.coupleMode ? 'Couple Toi + Elle' : `${groups.persons} pers.`})`,
             `💰 Budget hebdo : ~${formatEuro(groups.totalCost)} (Frais ${formatEuro(groups.freshTotal)} + Part Stock Mois ${formatEuro(groups.monthlyAmortizedWeek)})`,
             ''
           ];
@@ -2435,10 +3106,20 @@ window.FORGE_NUTRITION = (() => {
             if (navigator.share) { await navigator.share({ title: 'Liste de courses FORGE', text }); return; }
             if (navigator.clipboard && navigator.clipboard.writeText) {
               await navigator.clipboard.writeText(text);
-              shareBtn.textContent = '✓ Liste copiée !';
-              setTimeout(() => { shareBtn.textContent = '📋 Copier / Partager'; }, 2000);
+              shareBtn.textContent = '✓ Copiée !';
+              setTimeout(() => { shareBtn.textContent = '📋 Liste texte'; }, 2000);
             }
           } catch (e) {}
+        });
+      }
+
+      const shareLinkGrocBtn = document.getElementById('btn-share-meal-link-groc');
+      if (shareLinkGrocBtn) {
+        shareLinkGrocBtn.addEventListener('click', () => {
+          triggerShareMealLink(n, targets, msg => {
+            lastBudgetToast = msg;
+            renderNutritionView(ctx);
+          });
         });
       }
     }
@@ -2665,12 +3346,20 @@ window.FORGE_NUTRITION = (() => {
 
   return {
     ensureNutritionState,
+    computeMacroTargets,
+    getSlotShares,
+    resolveDaySlots,
     generateWeekPlan,
     buildGroceryList,
     optimizeGroceryBudget,
     recordUserPrice,
     matchIngredientName,
     scaleMeal,
+    scaleMealToKcal,
+    encodeMealShare,
+    decodeMealShare,
+    checkIncomingMealShare,
+    applyMealSharePayload,
     renderNutritionView,
     stopBarcodeCamera
   };

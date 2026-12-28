@@ -1330,6 +1330,78 @@ window.MASSEPRO_DATA = (() => {
           tips: ['Pesée hebdo dans Profil et repos complet pour repartir fort lundi !']
         }
       ]
+    },
+    femme_3j: {
+      id: 'femme_3j',
+      name: 'Femme · Tonus & Bas du corps — 3j',
+      shortName: '3j Femme (Tonus)',
+      level: 'Femme · Silhouette & Fessiers',
+      schedule: 'Lun · Mer · Ven',
+      desc: 'Spécial femme : fessiers, jambes galbées, dos tonique et taille fine (avec options haltères / machines guidées).',
+      days: [
+        {
+          dayIndex: 1, dayName: 'Lundi', shortDay: 'Lun', type: 'workout',
+          id: 'fem_1', title: 'Fessiers & Jambes — Galbe', focus: 'Fessiers · Ischios · Quadriceps',
+          tag: 'Volume', durationMin: 40, restLabel: '1 min', metStrength: 5.8,
+          exercises: [
+            { exerciseId: 'squat', sets: 3, reps: '10–12', restSec: 75 },
+            { exerciseId: 'romanian_deadlift', sets: 3, reps: '10–12', restSec: 75 },
+            { exerciseId: 'lunges', sets: 3, reps: '10–12', restSec: 60 },
+            { exerciseId: 'leg_curl', sets: 3, reps: '12–15', restSec: 60 },
+            { exerciseId: 'calf_raise', sets: 3, reps: '15', restSec: 45 }
+          ]
+        },
+        {
+          dayIndex: 2, dayName: 'Mardi', shortDay: 'Mar', type: 'rest',
+          id: 'fem_rep_mar', title: 'Repos actif · Taille & Marche', focus: 'Abdos Express 5 min ou marche inclinée',
+          tips: [
+            'Journée récupération : le circuit Abdos Express 5 min 3D ou 15 min de tapis incliné suffisent largement.',
+            'Pense à bien t’hydrater et à garder tes protéines dans tes repas.'
+          ]
+        },
+        {
+          dayIndex: 3, dayName: 'Mercredi', shortDay: 'Mer', type: 'workout',
+          id: 'fem_2', title: 'Haut du corps — Posture & Tonus', focus: 'Dos · Épaules · Bras fins & fermes',
+          tag: 'Volume', durationMin: 40, restLabel: '1 min', metStrength: 5.2,
+          exercises: [
+            { exerciseId: 'lat_pulldown', sets: 3, reps: '12–15', restSec: 60 },
+            { exerciseId: 'barbell_row', sets: 3, reps: '10–12', restSec: 75 },
+            { exerciseId: 'incline_db_press', sets: 3, reps: '10–12', restSec: 60 },
+            { exerciseId: 'overhead_press', sets: 3, reps: '10–12', restSec: 60 },
+            { exerciseId: 'triceps_pushdown', sets: 3, reps: '12–15', restSec: 45 }
+          ]
+        },
+        {
+          dayIndex: 4, dayName: 'Jeudi', shortDay: 'Jeu', type: 'rest',
+          id: 'fem_rep_jeu', title: 'Repos & Mobilité', focus: 'Récupération avant la séance de vendredi',
+          tips: [
+            'Le muscle se dessine au repos : vise 7 à 8 h de sommeil.',
+            'Tu peux préparer tranquillement le menu de la semaine dans l’onglet Repas.'
+          ]
+        },
+        {
+          dayIndex: 5, dayName: 'Vendredi', shortDay: 'Ven', type: 'workout',
+          id: 'fem_3', title: 'Full Body Sculpt — Fessiers & Cardio', focus: 'Presse · Fentes · Dos · Brûle-graisses',
+          tag: 'Volume', durationMin: 40, restLabel: '1 min', metStrength: 5.9,
+          exercises: [
+            { exerciseId: 'leg_press', sets: 4, reps: '12–15', restSec: 60 },
+            { exerciseId: 'lunges', sets: 3, reps: '10–12', restSec: 60 },
+            { exerciseId: 'leg_extension', sets: 3, reps: '12–15', restSec: 60 },
+            { exerciseId: 'lat_pulldown', sets: 3, reps: '12–15', restSec: 60 },
+            { exerciseId: 'biceps_curl', sets: 3, reps: '12–15', restSec: 45 }
+          ]
+        },
+        {
+          dayIndex: 6, dayName: 'Samedi', shortDay: 'Sam', type: 'rest',
+          id: 'fem_rep_sam', title: 'Repos actif', focus: 'Marche, étirements ou Abdos 5 min',
+          tips: ['Félicitations pour tes 3 séances de la semaine !']
+        },
+        {
+          dayIndex: 0, dayName: 'Dimanche', shortDay: 'Dim', type: 'rest',
+          id: 'fem_rep_dim', title: 'Repos & Bilan', focus: 'Bilan forme & préparation semaine',
+          tips: ['Pense à noter ton poids ou ton tour de taille dans Profil pour suivre tes progrès.']
+        }
+      ]
     }
   };
 
