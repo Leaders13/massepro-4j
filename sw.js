@@ -1,4 +1,4 @@
-const CACHE_NAME = 'massepro-4j-v1';
+const CACHE_NAME = 'massepro-4j-v2';
 const CORE_ASSETS = [
   './',
   './index.html',
