@@ -1299,5 +1299,131 @@ body.in-session.has-mini-bar .mini-music-bar {
   background: #000;
 }
 
+/* v12 Budget, Boucherie Halal, Swaps & Promos */
+.aisle-halal-card {
+  border-color: rgba(34, 197, 94, 0.38);
+  background: linear-gradient(180deg, rgba(34, 197, 94, 0.05), var(--bg-elevated));
+}
+
+.grocery-item-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.grocery-row-shell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 11px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  transition: border-color 140ms ease, opacity 140ms ease, background 140ms ease;
+}
+.grocery-row-shell.checked {
+  opacity: 0.62;
+  border-color: rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.06);
+}
+.grocery-row-shell.checked .grocery-check-zone .truncate {
+  text-decoration: line-through;
+}
+.grocery-row-shell.checked .grocery-box {
+  background: var(--success);
+  border-color: var(--success);
+}
+
+.grocery-check-zone {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 2px 0;
+  color: var(--fg);
+}
+
+.grocery-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.grocery-mini-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  transition: transform 100ms ease, border-color 140ms ease, background 140ms ease;
+}
+.grocery-mini-btn:active { transform: scale(0.93); }
+.grocery-mini-btn.active {
+  border-color: var(--primary);
+  background: rgba(229, 57, 53, 0.16);
+}
+
+.grocery-drawer {
+  padding: 10px;
+  border-radius: 11px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-strong);
+}
+
+.swap-option-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  transition: border-color 140ms ease, transform 100ms ease;
+}
+.swap-option-btn:active { transform: scale(0.98); border-color: var(--primary); }
+
+.swap-tag {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  font-size: 9.5px;
+  font-weight: 800;
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  vertical-align: middle;
+}
+
+.promo-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.promo-store-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--fg);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: border-color 140ms ease, transform 100ms ease;
+}
+.promo-store-link:active { transform: scale(0.96); border-color: var(--primary); }
+
+
 
 

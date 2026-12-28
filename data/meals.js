@@ -3,7 +3,8 @@ window.FORGE_MEALS = (() => {
   'use strict';
 
   const AISLES = [
-    { id: 'protein', label: '🥩 Viandes, Poissons & Protéines' },
+    { id: 'halal_butcher', label: '🕌 Boucherie Halal', labelNonHalal: '🥩 Boucherie & Volaille' },
+    { id: 'protein', label: '🐟 Poissonnerie & Protéines' },
     { id: 'fresh', label: '🥚 Œufs & Produits Frais' },
     { id: 'produce', label: '🥦 Fruits & Légumes' },
     { id: 'grocery', label: '🍚 Féculents & Épicerie' },
@@ -594,5 +595,247 @@ window.FORGE_MEALS = (() => {
     }
   ];
 
-  return { AISLES, SLOTS, MEALS };
+  // Viandes automatiquement classées dans le rayon dédié "🕌 Boucherie Halal"
+  const HALAL_MEAT_NAMES = new Set([
+    'Escalope de poulet',
+    'Escalope de dinde',
+    'Blanc de dinde (tranches)',
+    'Steak haché 5% MG',
+    'Cuisses de poulet désossées (Halal)',
+    'Steak haché 10% MG (Halal)',
+    'Filet de poulet (Halal)'
+  ]);
+
+  // Prix moyens réalistes France (supermarché / boucherie halal) par kg (g), par L (ml) ou par pièce
+  const INGREDIENT_PRICES = {
+    'Escalope de poulet': { rate: 10.5, base: 'kg' },
+    'Escalope de dinde': { rate: 11.0, base: 'kg' },
+    'Blanc de dinde (tranches)': { rate: 14.5, base: 'kg' },
+    'Steak haché 5% MG': { rate: 16.5, base: 'kg' },
+    'Cuisses de poulet désossées (Halal)': { rate: 6.9, base: 'kg' },
+    'Steak haché 10% MG (Halal)': { rate: 12.2, base: 'kg' },
+    'Filet de poulet (Halal)': { rate: 9.8, base: 'kg' },
+
+    'Pavé de saumon': { rate: 23.5, base: 'kg' },
+    'Dos de cabillaud': { rate: 19.5, base: 'kg' },
+    'Crevettes décortiquées': { rate: 22.0, base: 'kg' },
+    'Thon au naturel (boîte)': { rate: 11.5, base: 'kg' },
+    'Filet de maquereau (boîte)': { rate: 9.2, base: 'kg' },
+    'Sardines au naturel (boîte)': { rate: 8.8, base: 'kg' },
+    'Colin d’Alaska surgelé': { rate: 8.9, base: 'kg' },
+    'Tofu ferme nature': { rate: 7.5, base: 'kg' },
+
+    'Œufs': { rate: 0.28, base: 'unit' },
+    'Skyr nature 0%': { rate: 5.2, base: 'kg' },
+    'Fromage blanc 0%': { rate: 2.4, base: 'kg' },
+    'Cottage cheese': { rate: 7.5, base: 'kg' },
+    'Yaourt nature 0%': { rate: 2.6, base: 'kg' },
+    'Yaourt soja nature': { rate: 3.4, base: 'kg' },
+    'Lait de soja riche en protéines': { rate: 1.75, base: 'L' },
+    'Lait demi-écrémé': { rate: 1.15, base: 'L' },
+
+    'Avocat': { rate: 1.45, base: 'unit' },
+    'Banane': { rate: 0.32, base: 'unit' },
+    'Pomme': { rate: 0.42, base: 'unit' },
+    'Clémentines ou orange': { rate: 0.38, base: 'unit' },
+    'Poivron': { rate: 1.10, base: 'unit' },
+    'Oignon': { rate: 0.28, base: 'unit' },
+    'Brocolis': { rate: 3.2, base: 'kg' },
+    'Brocolis surgelés': { rate: 2.2, base: 'kg' },
+    'Carottes': { rate: 1.6, base: 'kg' },
+    'Concombre': { rate: 2.4, base: 'kg' },
+    'Courgette': { rate: 2.6, base: 'kg' },
+    'Épinards frais': { rate: 5.5, base: 'kg' },
+    'Épinards surgelés': { rate: 2.6, base: 'kg' },
+    'Fruits rouges (frais ou surgelés)': { rate: 8.5, base: 'kg' },
+    'Compote sans sucre ajouté': { rate: 2.9, base: 'kg' },
+    'Haricots verts': { rate: 3.2, base: 'kg' },
+    'Haricots verts surgelés': { rate: 2.1, base: 'kg' },
+    'Patate douce': { rate: 3.4, base: 'kg' },
+    'Pommes de terre': { rate: 1.6, base: 'kg' },
+    'Salade verte & tomates': { rate: 3.8, base: 'kg' },
+    'Tomates cerises': { rate: 5.2, base: 'kg' },
+    'Tomates grappe': { rate: 2.9, base: 'kg' },
+    'Légumes surgelés poêlée': { rate: 2.5, base: 'kg' },
+
+    'Flocons d’avoine': { rate: 2.1, base: 'kg' },
+    'Muesli sans sucre ajouté': { rate: 6.0, base: 'kg' },
+    'Pain complet': { rate: 3.8, base: 'kg' },
+    'Pain de mie complet': { rate: 2.8, base: 'kg' },
+    'Riz basmati (cru)': { rate: 2.6, base: 'kg' },
+    'Riz long blanc (cru)': { rate: 1.8, base: 'kg' },
+    'Pâtes complètes (crues)': { rate: 2.2, base: 'kg' },
+    'Semoule complète (crue)': { rate: 2.1, base: 'kg' },
+    'Quinoa (cru)': { rate: 7.4, base: 'kg' },
+    'Lentilles corail (crues)': { rate: 3.4, base: 'kg' },
+    'Lentilles vertes (boîte)': { rate: 2.3, base: 'kg' },
+    'Pois chiches cuits': { rate: 2.6, base: 'kg' },
+    'Haricots rouges cuits': { rate: 2.5, base: 'kg' },
+    'Maïs doux': { rate: 3.6, base: 'kg' },
+    'Coulis de tomate': { rate: 2.6, base: 'kg' },
+    'Ratatouille (légumes cuisinés)': { rate: 3.2, base: 'kg' },
+    'Lait de coco léger': { rate: 4.5, base: 'L' },
+    'Tortilla blé complet': { rate: 0.42, base: 'unit' },
+    'Galettes de riz complet': { rate: 0.14, base: 'unit' },
+
+    'Amandes nature': { rate: 14.0, base: 'kg' },
+    'Noix (cerneaux)': { rate: 15.5, base: 'kg' },
+    'Cacahuètes nature non salées': { rate: 5.2, base: 'kg' },
+    'Graines de tournesol': { rate: 4.8, base: 'kg' },
+    'Graines de chia': { rate: 11.0, base: 'kg' },
+    'Graines de lin moulues': { rate: 5.5, base: 'kg' },
+    'Beurre de cacahuète 100%': { rate: 8.5, base: 'kg' },
+    'Huile d’olive': { rate: 9.5, base: 'L' },
+    'Huile de colza': { rate: 3.2, base: 'L' },
+    'Miel': { rate: 10.5, base: 'kg' },
+    'Cacao en poudre non sucré': { rate: 11.0, base: 'kg' }
+  };
+
+  // Remplacements intelligents (moins chers, Halal ou équivalents dispo en rayon)
+  const INGREDIENT_SWAPS = {
+    'Pavé de saumon': [
+      { name: 'Filet de maquereau (boîte)', aisle: 'protein', badge: '💸 −60 % · Oméga-3' },
+      { name: 'Sardines au naturel (boîte)', aisle: 'protein', badge: '💸 −62 % · Protéines' },
+      { name: 'Colin d’Alaska surgelé', aisle: 'protein', badge: '💸 −62 % · Maigre' },
+      { name: 'Escalope de poulet', aisle: 'halal_butcher', badge: '🕌 Halal · −55 %' }
+    ],
+    'Dos de cabillaud': [
+      { name: 'Colin d’Alaska surgelé', aisle: 'protein', badge: '💸 −54 % · Même goût' },
+      { name: 'Thon au naturel (boîte)', aisle: 'protein', badge: '💸 −41 % · Express' },
+      { name: 'Escalope de poulet', aisle: 'halal_butcher', badge: '🕌 Halal · −46 %' }
+    ],
+    'Crevettes décortiquées': [
+      { name: 'Colin d’Alaska surgelé', aisle: 'protein', badge: '💸 −60 %' },
+      { name: 'Thon au naturel (boîte)', aisle: 'protein', badge: '💸 −48 %' },
+      { name: 'Escalope de poulet', aisle: 'halal_butcher', badge: '🕌 Halal · −52 %' }
+    ],
+    'Steak haché 5% MG': [
+      { name: 'Steak haché 10% MG (Halal)', aisle: 'halal_butcher', badge: '🕌 Halal · −26 %' },
+      { name: 'Escalope de poulet', aisle: 'halal_butcher', badge: '🕌 Halal · −36 %' },
+      { name: 'Cuisses de poulet désossées (Halal)', aisle: 'halal_butcher', badge: '💸 −58 % · Halal' },
+      { name: 'Lentilles corail (crues)', aisle: 'grocery', badge: '🌱 Végé · −79 %' }
+    ],
+    'Escalope de poulet': [
+      { name: 'Cuisses de poulet désossées (Halal)', aisle: 'halal_butcher', badge: '💸 −34 % · Halal' },
+      { name: 'Escalope de dinde', aisle: 'halal_butcher', badge: '🕌 Halal · Équivalent' },
+      { name: 'Thon au naturel (boîte)', aisle: 'protein', badge: '⚡ Sans cuisson' }
+    ],
+    'Escalope de dinde': [
+      { name: 'Cuisses de poulet désossées (Halal)', aisle: 'halal_butcher', badge: '💸 −37 % · Halal' },
+      { name: 'Escalope de poulet', aisle: 'halal_butcher', badge: '🕌 Halal · −5 %' },
+      { name: 'Tofu ferme nature', aisle: 'protein', badge: '🌱 Végé · −32 %' }
+    ],
+    'Blanc de dinde (tranches)': [
+      { name: 'Escalope de poulet', aisle: 'halal_butcher', badge: '💸 −28 % · Halal' },
+      { name: 'Thon au naturel (boîte)', aisle: 'protein', badge: '💸 −21 % · Express' }
+    ],
+    'Skyr nature 0%': [
+      { name: 'Fromage blanc 0%', aisle: 'fresh', badge: '💸 −54 % · Même prot' },
+      { name: 'Yaourt nature 0%', aisle: 'fresh', badge: '💸 −50 %' },
+      { name: 'Yaourt soja nature', aisle: 'fresh', badge: '🥛 Sans lactose' }
+    ],
+    'Cottage cheese': [
+      { name: 'Fromage blanc 0%', aisle: 'fresh', badge: '💸 −68 %' },
+      { name: 'Skyr nature 0%', aisle: 'fresh', badge: '💸 −31 %' }
+    ],
+    'Quinoa (cru)': [
+      { name: 'Riz basmati (cru)', aisle: 'grocery', badge: '💸 −65 %' },
+      { name: 'Semoule complète (crue)', aisle: 'grocery', badge: '💸 −72 %' },
+      { name: 'Pâtes complètes (crues)', aisle: 'grocery', badge: '💸 −70 %' }
+    ],
+    'Muesli sans sucre ajouté': [
+      { name: 'Flocons d’avoine', aisle: 'grocery', badge: '💸 −65 % · Top sèche' }
+    ],
+    'Riz basmati (cru)': [
+      { name: 'Riz long blanc (cru)', aisle: 'grocery', badge: '💸 −31 %' },
+      { name: 'Semoule complète (crue)', aisle: 'grocery', badge: '💸 −19 %' },
+      { name: 'Pâtes complètes (crues)', aisle: 'grocery', badge: '💸 −15 %' }
+    ],
+    'Pain complet': [
+      { name: 'Pain de mie complet', aisle: 'grocery', badge: '💸 −26 %' },
+      { name: 'Flocons d’avoine', aisle: 'grocery', badge: '💸 −45 %' }
+    ],
+    'Amandes nature': [
+      { name: 'Cacahuètes nature non salées', aisle: 'extras', badge: '💸 −63 % · +Protéines' },
+      { name: 'Graines de tournesol', aisle: 'extras', badge: '💸 −66 %' }
+    ],
+    'Noix (cerneaux)': [
+      { name: 'Cacahuètes nature non salées', aisle: 'extras', badge: '💸 −66 %' },
+      { name: 'Graines de tournesol', aisle: 'extras', badge: '💸 −69 %' }
+    ],
+    'Graines de chia': [
+      { name: 'Graines de lin moulues', aisle: 'extras', badge: '💸 −50 % · Oméga-3' }
+    ],
+    'Fruits rouges (frais ou surgelés)': [
+      { name: 'Compote sans sucre ajouté', aisle: 'produce', badge: '💸 −66 %' }
+    ],
+    'Patate douce': [
+      { name: 'Pommes de terre', aisle: 'produce', badge: '💸 −53 %' }
+    ],
+    'Tomates cerises': [
+      { name: 'Tomates grappe', aisle: 'produce', badge: '💸 −44 %' }
+    ],
+    'Épinards frais': [
+      { name: 'Épinards surgelés', aisle: 'produce', badge: '💸 −53 %' }
+    ],
+    'Brocolis': [
+      { name: 'Brocolis surgelés', aisle: 'produce', badge: '💸 −31 %' },
+      { name: 'Légumes surgelés poêlée', aisle: 'produce', badge: '💸 −22 % · Express' }
+    ],
+    'Haricots verts': [
+      { name: 'Haricots verts surgelés', aisle: 'produce', badge: '💸 −34 %' }
+    ],
+    'Huile d’olive': [
+      { name: 'Huile de colza', aisle: 'extras', badge: '💸 −66 % · Oméga-3' }
+    ]
+  };
+
+  // Enseignes & moteurs promos France (ouverture en 1 tap avec l'article pré-rempli)
+  const PROMO_STORES = [
+    { id: 'bonial', name: 'Bonial Promos', icon: '🏷️', desc: 'Catalogues promos autour de toi', searchUrl: q => `https://www.bonial.fr/offres?q=${encodeURIComponent(q)}`, homeUrl: 'https://www.bonial.fr/' },
+    { id: 'leclerc', name: 'E.Leclerc', icon: '🔵', desc: 'Drive & prix bas', searchUrl: q => `https://www.e.leclerc/recherche?q=${encodeURIComponent(q)}`, homeUrl: 'https://www.e.leclerc/cat/promotions' },
+    { id: 'carrefour', name: 'Carrefour', icon: '🔴', desc: 'Promos & rayon Halal', searchUrl: q => `https://www.carrefour.fr/s?q=${encodeURIComponent(q)}`, homeUrl: 'https://www.carrefour.fr/promotions' },
+    { id: 'lidl', name: 'Lidl', icon: '🟡', desc: 'Offres & arrivages', searchUrl: q => `https://www.lidl.fr/q/search?q=${encodeURIComponent(q)}`, homeUrl: 'https://www.lidl.fr/c/offres-de-la-semaine/s10008785' },
+    { id: 'auchan', name: 'Auchan', icon: '🟢', desc: 'Courses & promos', searchUrl: q => `https://www.auchan.fr/recherche?text=${encodeURIComponent(q)}`, homeUrl: 'https://www.auchan.fr/promotions' },
+    { id: 'intermarche', name: 'Intermarché', icon: '🟠', desc: 'Promos producteurs', searchUrl: q => `https://www.intermarche.com/recherche/${encodeURIComponent(q)}`, homeUrl: 'https://www.intermarche.com/bons-plans' },
+    { id: 'anticrise', name: 'Anti-Crise', icon: '💥', desc: 'Bons plans & catalogues', searchUrl: q => `https://www.anti-crise.fr/?s=${encodeURIComponent(q)}`, homeUrl: 'https://www.anti-crise.fr/catalogues/' }
+  ];
+
+  function estimateIngredientPrice(name, qty, unit) {
+    const entry = INGREDIENT_PRICES[name];
+    if (!entry) {
+      if (unit === 'g') return +((qty / 1000) * 5.0).toFixed(2);
+      if (unit === 'ml') return +((qty / 1000) * 3.0).toFixed(2);
+      return +(qty * 0.7).toFixed(2);
+    }
+    if (entry.base === 'kg') return +((qty / 1000) * entry.rate).toFixed(2);
+    if (entry.base === 'L') return +((qty / 1000) * entry.rate).toFixed(2);
+    return +(qty * entry.rate).toFixed(2);
+  }
+
+  // Enrichit automatiquement chaque repas : rayon Boucherie Halal + coût estimé + tag 'budget'
+  const BUDGET_CAPS = { breakfast: 1.95, lunch: 3.40, snack: 1.46, dinner: 3.65 };
+  MEALS.forEach(meal => {
+    let total = 0;
+    meal.ingredients.forEach(ing => {
+      if (HALAL_MEAT_NAMES.has(ing.name)) ing.aisle = 'halal_butcher';
+      total += estimateIngredientPrice(ing.name, ing.qty, ing.unit);
+    });
+    meal.estCost = +total.toFixed(2);
+    if (meal.estCost <= (BUDGET_CAPS[meal.slot] || 2.5) && !meal.tags.includes('budget')) {
+      meal.tags.push('budget');
+    }
+  });
+
+  return {
+    AISLES,
+    SLOTS,
+    MEALS,
+    HALAL_MEAT_NAMES,
+    INGREDIENT_PRICES,
+    INGREDIENT_SWAPS,
+    PROMO_STORES,
+    estimateIngredientPrice
+  };
 })();
+
