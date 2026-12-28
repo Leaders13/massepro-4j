@@ -903,8 +903,9 @@ window.FORGE_NUTRITION = (() => {
     const todayConsumed = computeDayConsumed(n, todayDow, todayIso, targets.scaleFactor);
     const remainKcal = targets.targetKcal - todayConsumed.kcal;
 
-    ctx.headerTitleEl.textContent = 'Repas & Courses';
-    ctx.headerSubtitleEl.textContent = `${goal.shortLabel} · ${targets.targetKcal} kcal/j`;
+    const goalShort = goal.short || goal.label || 'Objectif';
+    ctx.headerTitleEl.textContent = 'Repas';
+    ctx.headerSubtitleEl.textContent = `${goalShort} · ${targets.targetKcal} kcal/j`;
     ctx.setNavState('nutrition', true);
 
     ctx.mainEl.innerHTML = `
@@ -912,7 +913,7 @@ window.FORGE_NUTRITION = (() => {
       <section class="card stack-sm">
         <div class="row-between">
           <div>
-            <div class="eyebrow">Bilan du jour · ${escapeHtml(goal.shortLabel)}</div>
+            <div class="eyebrow">Bilan du jour · ${escapeHtml(goalShort)}</div>
             <div class="h2 tabular" style="margin-top:2px;">
               ${todayConsumed.kcal} <span class="muted" style="font-size:14px; font-weight:700;">/ ${targets.targetKcal} kcal</span>
             </div>
@@ -1150,7 +1151,8 @@ window.FORGE_NUTRITION = (() => {
         renderNutritionView(ctx);
         try {
           const comp = await compressImageFile(file, 768, 0.8);
-          const goalLabel = ctx.getActiveGoal().shortLabel;
+          const gObj = ctx.getActiveGoal();
+          const goalLabel = gObj.short || gObj.label || 'Sèche';
           const result = await analyzeMealPhotoWithGemini(comp.base64, n.geminiModel, apiKey, goalLabel);
           photoAnalysis = {
             ...result,

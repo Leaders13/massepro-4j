@@ -1,4 +1,4 @@
-const CACHE_NAME = 'forge-pwa-v11';
+const CACHE_NAME = 'forge-pwa-v11b';
 const CORE_ASSETS = [
   './',
   './index.html',
