@@ -598,13 +598,79 @@
     osc.stop(now + durationMs / 1000 + 0.02);
   }
 
+  const coachBufferCache = new Map();
+  let activeCoachSource = null;
+  let coachFallbackAudio = null;
+
+  async function loadCoachBuffer(clipKey) {
+    if (!clipKey) return null;
+    if (coachBufferCache.has(clipKey)) return coachBufferCache.get(clipKey);
+    const ctx = ensureAudio();
+    if (!ctx) return null;
+    try {
+      const res = await fetch(`assets/audio/${clipKey}.mp3`);
+      if (!res.ok) return null;
+      const arr = await res.arrayBuffer();
+      const buf = await ctx.decodeAudioData(arr);
+      coachBufferCache.set(clipKey, buf);
+      return buf;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function preloadCoachClips(keys = []) {
+    if (!appState.voiceEnabled) return;
+    keys.forEach(k => { loadCoachBuffer(k); });
+  }
+
+  async function playCoachClip(clipKey, fallbackText = '') {
+    if (!appState.voiceEnabled) return;
+    try {
+      if (activeCoachSource) {
+        try { activeCoachSource.stop(); } catch (e) {}
+        activeCoachSource = null;
+      }
+      if (coachFallbackAudio) {
+        try { coachFallbackAudio.pause(); } catch (e) {}
+      }
+      const ctx = ensureAudio();
+      if (ctx) {
+        if (ctx.state === 'suspended') await ctx.resume();
+        const buf = await loadCoachBuffer(clipKey);
+        if (buf) {
+          const src = ctx.createBufferSource();
+          src.buffer = buf;
+          const gain = ctx.createGain();
+          gain.gain.value = 1.08;
+          src.connect(gain);
+          gain.connect(ctx.destination);
+          activeCoachSource = src;
+          src.onended = () => { if (activeCoachSource === src) activeCoachSource = null; };
+          src.start(0);
+          return;
+        }
+      }
+      if (!coachFallbackAudio) coachFallbackAudio = new Audio();
+      coachFallbackAudio.src = `assets/audio/${clipKey}.mp3`;
+      coachFallbackAudio.currentTime = 0;
+      await coachFallbackAudio.play();
+    } catch (e) {
+      if (fallbackText) speakFr(fallbackText);
+    }
+  }
+
   function speakFr(text) {
     if (!appState.voiceEnabled || !('speechSynthesis' in window)) return;
     try {
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
       u.lang = 'fr-FR';
-      u.rate = 1.04;
+      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      const bestFr = voices.find(v => /^fr[-_]/i.test(v.lang) && /natural|neural|google|thomas|am[eé]lie|audrey|remy|henri|enhanced|premium/i.test(v.name))
+        || voices.find(v => /^fr[-_]/i.test(v.lang));
+      if (bestFr) u.voice = bestFr;
+      u.rate = 1.02;
       window.speechSynthesis.speak(u);
     } catch (e) {}
   }
@@ -640,23 +706,27 @@
     if (remaining === 1) {
       return {
         text: `🚀 Bravo ! ${exName} validé — plus qu’UN seul exercice, tu y es presque !`,
+        clip: 'coach_exo_last',
         voice: `Bravo ! ${exName} terminé ! Plus qu'un seul exercice, tu y es presque !`
       };
     }
     if (doneExos === 1) {
       return {
         text: `🔥 Super départ ! ${exName} plié (${doneExos}/${totalExos}) — continue sur cette lancée !`,
+        clip: 'coach_exo_start',
         voice: `Super départ ! ${exName} terminé, continue comme ça !`
       };
     }
     if (doneExos >= Math.ceil(totalExos / 2)) {
       return {
         text: `💪 Déjà plus de la moitié (${doneExos}/${totalExos}) ! Tu gères grave, lâche rien !`,
+        clip: 'coach_exo_half',
         voice: `Bravo ! Plus de la moitié de la séance est faite, ne lâche rien !`
       };
     }
     return {
       text: `⚡ Bien joué ! ${exName} validé (${doneExos}/${totalExos}) — on garde le rythme !`,
+      clip: 'coach_exo_mid',
       voice: `Bien joué ! ${exName} validé !`
     };
   }
@@ -674,13 +744,14 @@
     if (navigator.vibrate) navigator.vibrate([70, 50, 120]);
   }
   function soundCountdownTick() { playTone(720, 75, 'sine', 0.13, 0); }
-  function soundRestFinished(nextWeight, nextReps) {
+  function soundRestFinished(nextWeight, nextReps, silentVoice = false) {
     playTone(784, 120, 'triangle', 0.2, 0);
     playTone(1046.5, 120, 'triangle', 0.2, 130);
     playTone(1318.5, 260, 'triangle', 0.22, 260);
     if (navigator.vibrate) navigator.vibrate([120, 60, 180]);
-    if (nextWeight !== undefined) speakFr(`Repos terminé ! C'est reparti, ${nextWeight} kilos, ${nextReps} répétitions.`);
-    else speakFr("Repos terminé ! C'est reparti.");
+    if (!silentVoice) {
+      playCoachClip('coach_rest_done', "Repos terminé ! C'est reparti.");
+    }
   }
   function soundCelebration(withCardio, weekComplete = false) {
     playTone(523.25, 110, 'triangle', 0.18, 0);
@@ -689,9 +760,11 @@
     playTone(1046.5, 340, 'triangle', 0.22, 330);
     if (navigator.vibrate) navigator.vibrate([100, 60, 100, 60, 220]);
     if (weekComplete) {
-      speakFr("Félicitations ! Tu as bouclé toutes les séances de ta semaine ! Quel mental !");
+      playCoachClip('coach_done_week', "Félicitations ! Tu as bouclé toutes les séances de ta semaine !");
+    } else if (withCardio) {
+      playCoachClip('coach_done_bonus', "Félicitations ! Musculation et bonus validés !");
     } else {
-      speakFr(withCardio ? "Félicitations ! Musculation et bonus validés ! Tu as tout donné !" : "Félicitations ! Tu as fini ta séance !");
+      playCoachClip('coach_done_session', "Félicitations ! Tu as fini ta séance !");
     }
   }
 
@@ -1186,7 +1259,7 @@
     appState.voiceEnabled = !appState.voiceEnabled;
     saveState();
     updateAudioButtons();
-    if (appState.voiceEnabled) speakFr('Voix du coach activée');
+    if (appState.voiceEnabled) playCoachClip('coach_voice_on', 'Voix du coach activée');
   });
 
   function setNavState(tab, showNav = true) {
@@ -1829,6 +1902,7 @@
     if (!plan) return;
     ensureAudio();
     requestWakeLock();
+    preloadCoachClips(['coach_rest_done', 'coach_exo_start', 'coach_exo_mid', 'coach_exo_half', 'coach_exo_last', 'coach_muscu_done', 'coach_done_session', 'coach_done_bonus', 'coach_done_week']);
 
     activeWorkout = {
       plan,
@@ -2312,7 +2386,7 @@
       const mot = getExerciseMotivation(doneExos, logs.length, curExName);
       motivationText = mot.text;
       soundExerciseDone();
-      speakFr(mot.voice);
+      playCoachClip(mot.clip, mot.voice);
     } else {
       soundSetDone();
       if (activeSetIdx === curLog.sets.length - 2) {
@@ -2507,7 +2581,7 @@
     setNavState('today', false);
     headerTitleEl.textContent = 'Bonus Brûle-Graisse';
     headerSubtitleEl.textContent = 'Musculation terminée !';
-    speakFr("Séance de musculation terminée ! Encore un peu de force pour 15 minutes de tapis incliné ?");
+    playCoachClip('coach_muscu_done', "Séance de musculation terminée ! Encore un peu de force ?");
     renderFinisherGate();
   }
 
@@ -2683,9 +2757,10 @@
     headerTitleEl.textContent = cf.name;
     headerSubtitleEl.textContent = cf.id === 'treadmill_incline' ? `Inclinaison ${activeCardio.incline}% · ${activeCardio.speedKmh.toFixed(1)} km/h` : 'Cardio brûle-graisse guidé';
 
-    speakFr(cf.id === 'treadmill_incline'
-      ? `C'est parti pour ${finisherSelection.durationMin} minutes de tapis incliné à ${activeCardio.incline} pour cent, vitesse ${activeCardio.speedKmh} kilomètres heure !`
-      : `C'est parti pour ${finisherSelection.durationMin} minutes de ${cf.name} !`
+    preloadCoachClips(['coach_cardio_half', 'coach_cardio_lastmin', 'coach_done_bonus']);
+    playCoachClip(
+      cf.id === 'treadmill_incline' ? 'coach_cardio_treadmill' : 'coach_cardio_other',
+      `C'est parti pour ${finisherSelection.durationMin} minutes de ${cf.name} !`
     );
 
     renderCardioActiveView();
@@ -2696,11 +2771,11 @@
       activeCardio.remainingSec = Math.max(0, activeCardio.remainingSec - 1);
       if (!activeCardio.halfAnnounced && activeCardio.elapsedSec >= Math.floor(activeCardio.totalSec / 2)) {
         activeCardio.halfAnnounced = true;
-        speakFr("Mi-parcours ! Tu tiens super bien, ne lâche rien !");
+        playCoachClip('coach_cardio_half', "Mi-parcours ! Tu tiens super bien, ne lâche rien !");
       }
       if (!activeCardio.lastMinAnnounced && activeCardio.remainingSec === 60) {
         activeCardio.lastMinAnnounced = true;
-        speakFr("Dernière minute ! Donne tout jusqu'au bout !");
+        playCoachClip('coach_cardio_lastmin', "Dernière minute ! Donne tout jusqu'au bout !");
       }
       if (activeCardio.remainingSec > 0 && activeCardio.remainingSec <= 3) soundCountdownTick();
       updateCardioLiveDom();
@@ -2834,8 +2909,13 @@
     headerTitleEl.textContent = 'Abdos Express 5 min';
     headerSubtitleEl.textContent = `Tour 1/${ABS_CIRCUIT.rounds} · 3D Animé`;
 
+    preloadCoachClips([
+      'coach_abs_10s', 'coach_abs_rest_bicycle', 'coach_abs_rest_leg_raise',
+      'coach_abs_rest_mountain', 'coach_abs_rest_plank', 'coach_abs_go_bicycle',
+      'coach_abs_go_leg_raise', 'coach_abs_go_mountain', 'coach_abs_round2', 'coach_done_bonus'
+    ]);
     soundSetDone();
-    speakFr(`C'est parti pour Abdos Express ! Premier exercice : 30 secondes de ${queue[0].exo.name} !`);
+    playCoachClip('coach_abs_start', `C'est parti pour Abdos Express ! 30 secondes de ${queue[0].exo.name} !`);
     renderAbsCircuitView();
 
     activeAbs.intervalId = setInterval(() => {
@@ -2845,13 +2925,26 @@
 
       if (activeAbs.phase === 'work' && !activeAbs.tenSecCueDone && activeAbs.remainingSec === 10) {
         activeAbs.tenSecCueDone = true;
-        speakFr('Plus que 10 secondes, serre fort les abdos !');
+        playCoachClip('coach_abs_10s', 'Plus que 10 secondes, serre fort les abdos !');
       }
       if (activeAbs.remainingSec > 0 && activeAbs.remainingSec <= 3) soundCountdownTick();
       updateAbsLiveDom();
       if (activeAbs.remainingSec <= 0) advanceAbsPhase();
     }, 1000);
   }
+
+  const ABS_REST_CLIPS = {
+    abs_bicycle: 'coach_abs_rest_bicycle',
+    abs_leg_raise: 'coach_abs_rest_leg_raise',
+    abs_mountain_climber: 'coach_abs_rest_mountain',
+    abs_plank: 'coach_abs_rest_plank'
+  };
+  const ABS_GO_CLIPS = {
+    abs_bicycle: 'coach_abs_go_bicycle',
+    abs_leg_raise: 'coach_abs_go_leg_raise',
+    abs_mountain_climber: 'coach_abs_go_mountain',
+    abs_plank: 'coach_abs_round2'
+  };
 
   function advanceAbsPhase() {
     if (!activeAbs) return;
@@ -2866,7 +2959,7 @@
       activeAbs.tenSecCueDone = false;
       soundExerciseDone();
       const nextItem = activeAbs.queue[activeAbs.stepIdx + 1];
-      speakFr(`Repos 10 secondes ! Prochain exercice : ${nextItem.exo.name}.`);
+      playCoachClip(ABS_REST_CLIPS[nextItem.exo.id] || 'coach_abs_rest_plank', `Repos 10 secondes ! Prochain exercice : ${nextItem.exo.name}.`);
       renderAbsCircuitView();
     } else {
       activeAbs.stepIdx += 1;
@@ -2876,11 +2969,11 @@
       activeAbs.tenSecCueDone = false;
       const curItem = activeAbs.queue[activeAbs.stepIdx];
       headerSubtitleEl.textContent = `Tour ${curItem.round}/${ABS_CIRCUIT.rounds} · Bloc ${activeAbs.stepIdx + 1}/${activeAbs.queue.length}`;
-      soundRestFinished();
+      soundRestFinished(undefined, undefined, true);
       if (activeAbs.stepIdx === ABS_CIRCUIT.exercises.length) {
-        speakFr(`Deuxième et dernier tour ! 30 secondes de ${curItem.exo.name}, donne tout !`);
+        playCoachClip('coach_abs_round2', `Deuxième et dernier tour ! 30 secondes de ${curItem.exo.name}, donne tout !`);
       } else {
-        speakFr(`C'est parti ! 30 secondes de ${curItem.exo.name} !`);
+        playCoachClip(ABS_GO_CLIPS[curItem.exo.id] || 'coach_abs_start', `C'est parti ! 30 secondes de ${curItem.exo.name} !`);
       }
       renderAbsCircuitView();
     }
