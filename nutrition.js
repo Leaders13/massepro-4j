@@ -26,6 +26,8 @@ window.FORGE_NUTRITION = (() => {
   let lastBudgetToast = '';
   let keyPanelOpen = false;
   let showKeyPlain = false;
+  const livePriceCache = {}; // { [opTag]: { items: [...], fetchedAt, error? } }
+  const livePriceLoading = {}; // { [opTag]: boolean }
 
   // Scanner ephemeral state
   let photoAnalysis = null;
@@ -43,7 +45,8 @@ window.FORGE_NUTRITION = (() => {
     return window.FORGE_MEALS || {
       AISLES: [], SLOTS: [], MEALS: [],
       INGREDIENT_PRICES: {}, INGREDIENT_SWAPS: {}, PROMO_STORES: [],
-      estimateIngredientPrice: () => 0
+      estimateIngredientPrice: () => 0,
+      computePackPurchase: (name, qty, unit) => ({ packs: 1, buyLabel: `${qty} ${unit}`, packPrice: 0, totalPrice: 0, pantry: false, opTag: null, bonialSlug: name })
     };
   }
 
@@ -146,6 +149,7 @@ window.FORGE_NUTRITION = (() => {
     if (!n.eatenByDate || typeof n.eatenByDate !== 'object') n.eatenByDate = {};
     if (!n.groceryChecked || typeof n.groceryChecked !== 'object') n.groceryChecked = {};
     if (!n.grocerySwaps || typeof n.grocerySwaps !== 'object') n.grocerySwaps = {};
+    if (!n.pantryOwned || typeof n.pantryOwned !== 'object') n.pantryOwned = {};
     if (n.groceryScope !== 'week' && n.groceryScope !== '3days') n.groceryScope = 'week';
     if (typeof n.householdSize !== 'number' || n.householdSize < 1 || n.householdSize > 6) n.householdSize = 1;
     if (typeof n.weeklyBudget !== 'number' || n.weeklyBudget < 15) n.weeklyBudget = 65;
@@ -260,7 +264,7 @@ window.FORGE_NUTRITION = (() => {
   }
 
   function buildGroceryList(n, scaleFactor) {
-    const { AISLES, SLOTS, estimateIngredientPrice } = getMealsDb();
+    const { AISLES, SLOTS, computePackPurchase } = getMealsDb();
     const todayDow = new Date().getDay();
     const persons = Math.max(1, Math.min(6, Number(n.householdSize) || 1));
     let dayIndices;
@@ -289,7 +293,8 @@ window.FORGE_NUTRITION = (() => {
               aisle: ing.aisle,
               qty: 0,
               swapped: false,
-              customPrice: null
+              customPrice: null,
+              storeLabel: ''
             });
           }
           map.get(origKey).qty += ing.scaledQty * persons;
@@ -307,11 +312,14 @@ window.FORGE_NUTRITION = (() => {
 
     let grandTotal = 0;
     let origGrandTotal = 0;
+    let pantrySaved = 0;
+    let pantryCount = 0;
+    let ownedPantryCount = 0;
 
     for (const item of map.values()) {
       item.qty = Math.round(item.qty * 2) / 2;
-      item.origPrice = estimateIngredientPrice(item.origName, item.qty, item.unit);
-      origGrandTotal += item.origPrice;
+      const origPack = computePackPurchase(item.origName, item.qty, item.unit);
+      item.origPrice = origPack.totalPrice;
 
       const swap = (n.grocerySwaps || {})[item.key];
       if (swap) {
@@ -322,17 +330,39 @@ window.FORGE_NUTRITION = (() => {
         if (swap.aisle && groupById[swap.aisle]) {
           item.aisle = swap.aisle;
         }
-        if (typeof swap.customPrice === 'number' && !Number.isNaN(swap.customPrice) && swap.customPrice >= 0) {
-          item.customPrice = +swap.customPrice.toFixed(2);
-          item.price = item.customPrice;
-        } else {
-          item.price = estimateIngredientPrice(item.name, item.qty, item.unit);
+        if (swap.storeLabel) {
+          item.storeLabel = String(swap.storeLabel);
         }
-      } else {
-        item.price = item.origPrice;
       }
 
-      grandTotal += item.price;
+      const activePack = computePackPurchase(item.name, item.qty, item.unit);
+      item.packs = activePack.packs;
+      item.buyLabel = activePack.buyLabel;
+      item.packPrice = activePack.packPrice;
+      item.pantry = activePack.pantry;
+      item.opTag = activePack.opTag || origPack.opTag;
+      item.bonialSlug = activePack.bonialSlug || origPack.bonialSlug;
+      item.owned = Boolean((n.pantryOwned || {})[item.key]);
+
+      if (item.pantry) pantryCount++;
+      if (item.owned) ownedPantryCount++;
+
+      let rawPrice = activePack.totalPrice;
+      if (swap && typeof swap.customPrice === 'number' && !Number.isNaN(swap.customPrice) && swap.customPrice >= 0) {
+        item.customPrice = +swap.customPrice.toFixed(2);
+        rawPrice = item.customPrice;
+      }
+
+      item.rawPrice = rawPrice;
+      if (item.owned) {
+        pantrySaved += rawPrice;
+        item.price = 0;
+      } else {
+        item.price = rawPrice;
+        origGrandTotal += item.origPrice;
+        grandTotal += item.price;
+      }
+
       const grp = groupById[item.aisle] || groups[groups.length - 1];
       if (grp) {
         grp.items.push(item);
@@ -340,46 +370,108 @@ window.FORGE_NUTRITION = (() => {
       }
     }
 
-    groups.forEach(g => g.items.sort((a, b) => b.price - a.price || a.name.localeCompare(b.name, 'fr')));
+    groups.forEach(g => g.items.sort((a, b) => Number(a.owned) - Number(b.owned) || b.price - a.price || a.name.localeCompare(b.name, 'fr')));
     const nonEmpty = groups.filter(g => g.items.length > 0);
     nonEmpty.totalCost = +grandTotal.toFixed(2);
     nonEmpty.origTotalCost = +origGrandTotal.toFixed(2);
     nonEmpty.savings = +Math.max(0, origGrandTotal - grandTotal).toFixed(2);
+    nonEmpty.pantrySaved = +pantrySaved.toFixed(2);
+    nonEmpty.pantryCount = pantryCount;
+    nonEmpty.ownedPantryCount = ownedPantryCount;
     nonEmpty.persons = persons;
     return nonEmpty;
   }
 
   function optimizeGroceryBudget(n, scaleFactor) {
-    const { INGREDIENT_SWAPS, estimateIngredientPrice } = getMealsDb();
+    const { INGREDIENT_SWAPS, computePackPurchase } = getMealsDb();
     const groups = buildGroceryList(n, scaleFactor);
     let swappedCount = 0;
     let savedTotal = 0;
 
     groups.forEach(g => {
       g.items.forEach(it => {
+        if (it.owned) return;
         const swaps = INGREDIENT_SWAPS[it.origName];
         if (!swaps || !swaps.length) return;
-        // Pick the cheapest alternative matching Halal/Veg constraints
         let best = null;
         let bestPrice = it.price;
         swaps.forEach(sw => {
           if (n.filters.veg && sw.aisle === 'halal_butcher') return;
           if (n.filters.dairyFree && /fromage|yaourt nature|skyr|cottage/i.test(sw.name)) return;
-          const p = estimateIngredientPrice(sw.name, it.qty, it.unit);
-          if (p < bestPrice - 0.15) {
-            bestPrice = p;
+          const pack = computePackPurchase(sw.name, it.qty, it.unit);
+          if (pack.totalPrice < bestPrice - 0.25) {
+            bestPrice = pack.totalPrice;
             best = sw;
           }
         });
         if (best) {
           savedTotal += (it.price - bestPrice);
-          n.grocerySwaps[it.key] = { name: best.name, aisle: best.aisle || it.origAisle, customPrice: null };
+          n.grocerySwaps[it.key] = { name: best.name, aisle: best.aisle || it.origAisle, customPrice: null, storeLabel: '' };
           swappedCount++;
         }
       });
     });
 
     return { swappedCount, savedTotal: +savedTotal.toFixed(2) };
+  }
+
+  async function fetchLiveFrenchPrices(opTag) {
+    if (!opTag) return { items: [], error: '' };
+    const cached = livePriceCache[opTag];
+    if (cached && (Date.now() - cached.fetchedAt) < 15 * 60 * 1000) return cached;
+
+    livePriceLoading[opTag] = true;
+    try {
+      const url = `https://prices.openfoodfacts.org/api/v1/prices?currency=EUR&location_osm_address_country=France&order_by=-date&size=18&product__categories_tags__contains=${encodeURIComponent(opTag)}`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('API Open Prices temporairement indisponible.');
+      const data = await res.json();
+      const rawItems = Array.isArray(data.items) ? data.items : [];
+      const MAJOR_CHAINS = /carrefour|leclerc|lidl|intermarch|auchan|aldi|super u|hyper u|monoprix|franprix|casino|cora|match|picard|biocoop/i;
+
+      const cleaned = [];
+      const seen = new Set();
+      for (const row of rawItems) {
+        const price = Number(row.price);
+        if (!price || price <= 0 || price > 60) continue;
+        const prod = row.product || {};
+        const loc = row.location || {};
+        const prodName = (prod.product_name || row.product_name || '').trim();
+        const storeName = (loc.osm_name || '').trim();
+        if (!prodName || !storeName) continue;
+        const dedupKey = `${storeName.toLowerCase()}::${price.toFixed(2)}::${prodName.slice(0, 18).toLowerCase()}`;
+        if (seen.has(dedupKey)) continue;
+        seen.add(dedupKey);
+        cleaned.push({
+          price: +price.toFixed(2),
+          discounted: Boolean(row.price_is_discounted),
+          date: (row.date || '').slice(0, 10),
+          store: storeName,
+          city: (loc.osm_address_city || '').trim(),
+          prod: prodName,
+          brand: (prod.brands || '').split(',')[0].trim(),
+          qty: (prod.quantity || '').trim(),
+          isMajor: MAJOR_CHAINS.test(storeName)
+        });
+      }
+
+      // Prioritize promos & major French supermarkets, then lowest reasonable price
+      cleaned.sort((a, b) =>
+        Number(b.discounted) - Number(a.discounted) ||
+        Number(b.isMajor) - Number(a.isMajor) ||
+        a.price - b.price
+      );
+
+      const entry = { items: cleaned.slice(0, 5), fetchedAt: Date.now(), error: '' };
+      livePriceCache[opTag] = entry;
+      return entry;
+    } catch (err) {
+      const entry = { items: [], fetchedAt: Date.now(), error: 'Impossible de charger les tickets France (vérifie ta connexion).' };
+      livePriceCache[opTag] = entry;
+      return entry;
+    } finally {
+      livePriceLoading[opTag] = false;
+    }
   }
 
   function buildPromoQuery(item, isHalal) {
@@ -721,7 +813,7 @@ window.FORGE_NUTRITION = (() => {
   }
 
   function renderGrocerySubTab(ctx, n, targets) {
-    const { INGREDIENT_SWAPS, PROMO_STORES, estimateIngredientPrice } = getMealsDb();
+    const { INGREDIENT_SWAPS, PROMO_STORES, computePackPurchase } = getMealsDb();
     const groups = buildGroceryList(n, targets.scaleFactor);
     const totalItems = groups.reduce((s, g) => s + g.items.length, 0);
     const checkedItems = groups.reduce((s, g) => s + g.items.filter(it => n.groceryChecked[it.key]).length, 0);
@@ -732,13 +824,14 @@ window.FORGE_NUTRITION = (() => {
     const budgetPct = budgetTarget > 0 ? Math.min(100, Math.round((totalCost / budgetTarget) * 100)) : 0;
     const overBudget = totalCost > budgetTarget;
     const swapCount = Object.keys(n.grocerySwaps || {}).length;
+    const allPantryOwned = groups.pantryCount > 0 && groups.ownedPantryCount >= groups.pantryCount;
 
     return `
       <!-- 1. BUDGET & HOUSEHOLD CARD -->
       <section class="card card-compact stack-sm">
         <div class="row-between">
           <div>
-            <div class="eyebrow">Budget & Foyer</div>
+            <div class="eyebrow">Budget caisse (packs réels)</div>
             <div class="h3 tabular" style="margin-top:2px;">
               ~${formatEuro(totalCost)} <span class="muted" style="font-size:12px; font-weight:700;">/ ${budgetTarget} €</span>
             </div>
@@ -752,9 +845,13 @@ window.FORGE_NUTRITION = (() => {
           <div class="macro-mini-fill" style="width:${budgetPct}%; background:${overBudget ? 'var(--warning)' : 'var(--success)'};"></div>
         </div>
 
-        <div class="row-between text-xs muted tabular">
-          <span>${persons > 1 ? `Soit ~${formatEuro(totalCost / persons)} / pers.` : 'Quantités calculées pour 1 pers.'}</span>
-          ${groups.savings > 0 ? `<span class="text-success" style="font-weight:800;">💸 −${formatEuro(groups.savings)} économisés</span>` : `<span>Prix moyens France</span>`}
+        <div class="row-between text-xs muted tabular" style="flex-wrap:wrap; gap:4px;">
+          <span>${persons > 1 ? `Soit ~${formatEuro(totalCost / persons)} / pers.` : 'Vrais formats vendus en magasin'}</span>
+          ${(groups.savings > 0 || groups.pantrySaved > 0) ? `
+            <span class="text-success" style="font-weight:800;">
+              ${groups.savings > 0 ? `💸 −${formatEuro(groups.savings)}` : ''}${groups.savings > 0 && groups.pantrySaved > 0 ? ' · ' : ''}${groups.pantrySaved > 0 ? `🏠 −${formatEuro(groups.pantrySaved)} placard` : ''}
+            </span>
+          ` : `<span>Appuie sur 🏷️ pour prix réels</span>`}
         </div>
 
         <!-- Household & Budget Steppers -->
@@ -777,7 +874,13 @@ window.FORGE_NUTRITION = (() => {
           </div>
         </div>
 
-        <!-- 1-tap Budget Optimizer & Reset Swaps -->
+        <!-- 1-tap Pantry Toggle + Budget Optimizer -->
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button id="btn-toggle-pantry-all" type="button" class="btn-ghost" style="flex:1; padding:8px 9px; font-size:11.5px; ${allPantryOwned ? 'border-color:rgba(56,189,248,0.6); color:#7dd3fc;' : ''}">
+            ${allPantryOwned ? '🏠 Placards exclus (0 €) ✓' : `🏠 J’ai déjà mes placards (${groups.pantryCount})`}
+          </button>
+        </div>
+
         <div style="display:flex; gap:6px;">
           <button id="btn-optimize-budget" type="button" class="btn ${overBudget ? 'btn-primary' : 'btn-ghost'}" style="flex:1; padding:9px 10px; font-size:12px;">
             ⚡ Optimiser mon budget (éco + Halal)
@@ -796,16 +899,16 @@ window.FORGE_NUTRITION = (() => {
       <section class="card card-compact stack-sm">
         <div class="row-between">
           <div>
-            <div class="eyebrow">Promos supermarchés France</div>
-            <div class="h3">🏷️ Chercher les meilleures promos</div>
+            <div class="eyebrow">Tickets réels France + Catalogues</div>
+            <div class="h3">🏷️ Vrais prix & Promos (Bonial…)</div>
           </div>
           <button id="btn-toggle-promo-bar" type="button" class="btn-ghost" style="padding:5px 9px; font-size:11px;">
-            ${promoCatalogOpen ? '▲ Fermer' : 'Catalogues ▾'}
+            ${promoCatalogOpen ? '▲ Fermer' : 'Aide ▾'}
           </button>
         </div>
 
         <div style="display:flex; gap:6px;">
-          <input id="input-promo-search" type="text" class="form-input" style="padding:8px 10px; font-size:12px;" placeholder="Ex. poulet halal, skyr, riz basmati…" />
+          <input id="input-promo-search" type="text" class="form-input" style="padding:8px 10px; font-size:12px;" placeholder="Ex. miel, poulet halal, skyr, riz…" />
           <button id="btn-promo-search-go" type="button" class="btn-ghost" style="white-space:nowrap; background:var(--primary); border-color:var(--primary); color:#fff; padding:0 12px; font-size:12px;">
             🔎 Bonial
           </button>
@@ -822,7 +925,7 @@ window.FORGE_NUTRITION = (() => {
 
         ${promoCatalogOpen ? `
           <div class="subpanel text-xs muted" style="font-size:11.5px; line-height:1.45;">
-            💡 Appuie sur <strong>🏷️</strong> à droite de n’importe quel article ci-dessous pour ouvrir sa recherche promo sur Bonial, Leclerc, Carrefour, Lidl, Auchan ou Intermarché — puis appuie sur <strong>🔄</strong> pour noter le vrai prix promo ou remplacer l’article !
+            💡 Appuie sur <strong>🏷️</strong> à droite de n’importe quel article (ex. <em>Miel</em>, <em>Skyr</em>, <em>Poulet</em>) pour charger <strong>en direct les vrais prix relevés sur tickets en France</strong> (Carrefour, Leclerc, Lidl, Intermarché…) + ouvrir les catalogues Bonial en 1 clic ! Appuie sur <strong>🏠</strong> si tu as déjà l’article dans ton placard (0 €).
           </div>
         ` : ''}
       </section>
@@ -861,24 +964,34 @@ window.FORGE_NUTRITION = (() => {
               const isPromoOpen = activeGroceryPanel && activeGroceryPanel.key === it.key && activeGroceryPanel.mode === 'promo';
               const swaps = INGREDIENT_SWAPS[it.origName] || [];
               const promoQ = buildPromoQuery(it, n.filters.halal);
+              const liveState = it.opTag ? livePriceCache[it.opTag] : null;
+              const isLiveLoading = it.opTag ? Boolean(livePriceLoading[it.opTag]) : false;
+              const needText = formatQty(it.qty, it.unit);
+              const showNeedHint = it.buyLabel !== needText;
               return `
                 <div class="grocery-item-wrap">
-                  <div class="grocery-row-shell ${checked ? 'checked' : ''}">
+                  <div class="grocery-row-shell ${checked ? 'checked' : ''} ${it.owned ? 'pantry-owned' : ''}">
                     <button type="button" class="grocery-check-zone" data-gkey="${escapeHtml(it.key)}">
                       <span class="grocery-box">${checked ? '✓' : ''}</span>
                       <div class="min-w-0" style="flex:1; text-align:left;">
                         <div class="truncate" style="font-weight:700; font-size:13px;">
                           ${escapeHtml(it.name)}
+                          ${it.owned ? `<span class="pantry-tag">🏠 chez moi</span>` : ''}
                           ${it.swapped ? `<span class="swap-tag">remplacé</span>` : ''}
+                          ${it.storeLabel ? `<span class="store-source-tag">${escapeHtml(it.storeLabel)}</span>` : ''}
                         </div>
                         <div class="text-xs muted tabular" style="font-size:11px;">
-                          ${escapeHtml(formatQty(it.qty, it.unit))} · <strong style="color:${it.customPrice !== null ? '#4ade80' : 'var(--fg)'};">${it.customPrice !== null ? '🏷️ ' : '~'}${formatEuro(it.price)}</strong>
+                          ${it.owned
+                            ? `<span>Déjà en stock · <strong style="color:#7dd3fc;">0,00 €</strong></span>`
+                            : `<span><strong>${escapeHtml(it.buyLabel)}</strong>${showNeedHint ? ` <span style="opacity:0.75;">(recette : ${escapeHtml(needText)})</span>` : ''} · <strong style="color:${it.customPrice !== null ? '#4ade80' : 'var(--fg)'};">${it.customPrice !== null ? '🏷️ ' : '~'}${formatEuro(it.price)}</strong></span>`
+                          }
                         </div>
                       </div>
                     </button>
                     <div class="grocery-item-actions">
+                      ${it.pantry ? `<button type="button" class="grocery-mini-btn pantry-mini-btn ${it.owned ? 'active' : ''}" data-gkey="${escapeHtml(it.key)}" title="${it.owned ? 'Remettre dans la liste à acheter' : 'Déjà dans mon placard (0 €)'}">🏠</button>` : ''}
                       <button type="button" class="grocery-mini-btn ${isSwapOpen ? 'active' : ''}" data-action="swap" data-gkey="${escapeHtml(it.key)}" title="Remplacer l'article ou modifier le prix">🔄</button>
-                      <button type="button" class="grocery-mini-btn ${isPromoOpen ? 'active' : ''}" data-action="promo" data-gkey="${escapeHtml(it.key)}" title="Chercher les promos pour cet article">🏷️</button>
+                      <button type="button" class="grocery-mini-btn ${isPromoOpen ? 'active' : ''}" data-action="promo" data-gkey="${escapeHtml(it.key)}" data-optag="${escapeHtml(it.opTag || '')}" title="Voir les vrais prix relevés en France & promos Bonial">🏷️</button>
                     </div>
                   </div>
 
@@ -891,18 +1004,18 @@ window.FORGE_NUTRITION = (() => {
 
                       ${swaps.length ? `
                         <div class="stack-sm" style="gap:5px;">
-                          ${swaps.map((sw, idx) => {
-                            const swPrice = estimateIngredientPrice(sw.name, it.qty, it.unit);
-                            const delta = +(it.origPrice - swPrice).toFixed(2);
+                          ${swaps.map(sw => {
+                            const swPack = computePackPurchase(sw.name, it.qty, it.unit);
+                            const delta = +(it.origPrice - swPack.totalPrice).toFixed(2);
                             return `
                               <button type="button" class="swap-option-btn" data-gkey="${escapeHtml(it.key)}" data-swname="${escapeHtml(sw.name)}" data-swaisle="${escapeHtml(sw.aisle || it.origAisle)}">
                                 <div class="min-w-0" style="text-align:left;">
                                   <div class="text-xs truncate" style="font-weight:800; color:var(--fg);">${escapeHtml(sw.name)}</div>
-                                  <div class="text-xs muted" style="font-size:10.5px;">${escapeHtml(sw.badge)}</div>
+                                  <div class="text-xs muted" style="font-size:10.5px;">${escapeHtml(swPack.buyLabel)} · ${escapeHtml(sw.badge)}</div>
                                 </div>
                                 <div class="tabular" style="text-align:right; flex-shrink:0;">
-                                  <div class="text-xs" style="font-weight:800; color:var(--fg);">~${formatEuro(swPrice)}</div>
-                                  ${delta > 0.05 ? `<div style="font-size:10px; font-weight:800; color:#4ade80;">−${formatEuro(delta)}</div>` : ''}
+                                  <div class="text-xs" style="font-weight:800; color:var(--fg);">~${formatEuro(swPack.totalPrice)}</div>
+                                  ${delta > 0.15 ? `<div style="font-size:10px; font-weight:800; color:#4ade80;">−${formatEuro(delta)}</div>` : ''}
                                 </div>
                               </button>
                             `;
@@ -911,10 +1024,10 @@ window.FORGE_NUTRITION = (() => {
                       ` : ''}
 
                       <div class="stack-sm" style="gap:6px; padding-top:6px; border-top:1px solid var(--border);">
-                        <div class="text-xs muted" style="font-weight:700; font-size:11px;">Ou personnaliser (autre article / vrai prix promo) :</div>
+                        <div class="text-xs muted" style="font-weight:700; font-size:11px;">Ou personnaliser (autre article / vrai prix en rayon) :</div>
                         <div style="display:flex; gap:6px;">
                           <input type="text" class="form-input custom-swap-name" style="padding:7px 9px; font-size:12px; flex:1;" value="${escapeHtml(it.name)}" placeholder="Nom du produit…" />
-                          <input type="number" step="0.1" min="0" max="500" class="form-input tabular custom-swap-price" style="width:76px; padding:7px 8px; font-size:12px;" value="${it.price.toFixed(2)}" placeholder="€" />
+                          <input type="number" step="0.05" min="0" max="500" class="form-input tabular custom-swap-price" style="width:76px; padding:7px 8px; font-size:12px;" value="${it.rawPrice.toFixed(2)}" placeholder="€" />
                         </div>
                         <div style="display:flex; gap:6px;">
                           <button type="button" class="btn btn-primary apply-custom-swap-btn" data-gkey="${escapeHtml(it.key)}" data-aisle="${escapeHtml(it.aisle)}" style="flex:1; padding:8px; font-size:11.5px;">✓ Appliquer</button>
@@ -929,12 +1042,54 @@ window.FORGE_NUTRITION = (() => {
                   ${isPromoOpen ? `
                     <div class="grocery-drawer stack-sm">
                       <div class="row-between">
-                        <span class="eyebrow" style="font-size:10px;">Promos pour « ${escapeHtml(promoQ)} »</span>
+                        <span class="eyebrow" style="font-size:10px;">🧾 Vrais prix France · ${escapeHtml(it.name)}</span>
                         <button type="button" class="text-xs muted close-gdrawer-btn" style="font-weight:700;">✕</button>
                       </div>
+
+                      <!-- LIVE OPEN PRICES FRANCE TICKETS -->
+                      ${isLiveLoading ? `
+                        <div class="text-xs muted" style="padding:6px 0;">⏳ Recherche des derniers tickets Carrefour, Leclerc, Lidl, Intermarché…</div>
+                      ` : liveState && liveState.items && liveState.items.length ? `
+                        <div class="stack-sm" style="gap:5px;">
+                          ${liveState.items.slice(0, 4).map(tk => {
+                            const totalForPacks = +(tk.price * it.packs).toFixed(2);
+                            const shortStore = tk.store.replace(/^Centre commercial\s+/i, '').slice(0, 20);
+                            return `
+                              <div class="live-ticket-row ${tk.discounted ? 'is-promo' : ''}">
+                                <div class="min-w-0" style="flex:1;">
+                                  <div class="text-xs truncate" style="font-weight:800; color:var(--fg);">
+                                    ${tk.discounted ? `<span class="live-promo-pill">PROMO</span>` : ''}${escapeHtml(tk.prod)}${tk.qty ? ` · ${escapeHtml(tk.qty)}` : ''}
+                                  </div>
+                                  <div class="text-xs muted truncate" style="font-size:10.5px;">
+                                    ${escapeHtml(shortStore)}${tk.city ? ` (${escapeHtml(tk.city)})` : ''} · ${escapeHtml(tk.date)}
+                                  </div>
+                                </div>
+                                <button type="button" class="btn-ghost apply-live-price-btn tabular"
+                                  data-gkey="${escapeHtml(it.key)}"
+                                  data-aisle="${escapeHtml(it.aisle)}"
+                                  data-name="${escapeHtml(it.name)}"
+                                  data-price="${totalForPacks.toFixed(2)}"
+                                  data-store="${escapeHtml(shortStore)}"
+                                  style="padding:5px 8px; font-size:11px; white-space:nowrap; border-color:rgba(34,197,94,0.5); color:#4ade80;">
+                                  ${formatEuro(tk.price)} ✓
+                                </button>
+                              </div>
+                            `;
+                          }).join('')}
+                        </div>
+                        <div class="text-xs muted" style="font-size:10px;">
+                          Source : tickets de caisse réels Open Prices France${it.packs > 1 ? ` (×${it.packs} packs appliqués au clic)` : ''}.
+                        </div>
+                      ` : `
+                        <div class="text-xs muted" style="font-size:11px;">
+                          ${liveState && liveState.error ? escapeHtml(liveState.error) : 'Aucun ticket récent trouvé pour cette catégorie — consulte les catalogues promos ci-dessous.'}
+                        </div>
+                      `}
+
+                      <div class="eyebrow" style="font-size:10px; padding-top:6px; border-top:1px solid var(--border);">Catalogues promos en cours</div>
                       <div class="promo-chips-row">
                         ${PROMO_STORES.map(st => `
-                          <a href="${st.searchUrl(promoQ)}" target="_blank" rel="noopener noreferrer" class="promo-store-link">
+                          <a href="${st.searchUrl(promoQ, it.bonialSlug)}" target="_blank" rel="noopener noreferrer" class="promo-store-link">
                             <span>${st.icon}</span>
                             <span>${escapeHtml(st.name)} ↗</span>
                           </a>
@@ -1385,6 +1540,26 @@ window.FORGE_NUTRITION = (() => {
         });
       }
 
+      const togglePantryAllBtn = document.getElementById('btn-toggle-pantry-all');
+      if (togglePantryAllBtn) {
+        togglePantryAllBtn.addEventListener('click', () => {
+          const groups = buildGroceryList(n, targets.scaleFactor);
+          const turnOff = groups.pantryCount > 0 && groups.ownedPantryCount >= groups.pantryCount;
+          groups.forEach(g => {
+            g.items.forEach(it => {
+              if (!it.pantry) return;
+              if (turnOff) delete n.pantryOwned[it.key];
+              else n.pantryOwned[it.key] = true;
+            });
+          });
+          lastBudgetToast = turnOff
+            ? '🛒 Tous les produits de placard ont été remis dans la liste à acheter.'
+            : '🏠 Placards exclus (miel, huile, avoine, riz…) : ton budget affiche uniquement le frais à acheter !';
+          ctx.saveState();
+          renderNutritionView(ctx);
+        });
+      }
+
       const optBtn = document.getElementById('btn-optimize-budget');
       if (optBtn) {
         optBtn.addEventListener('click', () => {
@@ -1422,9 +1597,10 @@ window.FORGE_NUTRITION = (() => {
       const promoSearchInput = document.getElementById('input-promo-search');
       const openPromoSearch = () => {
         const q = (promoSearchInput?.value || '').trim();
-        const url = q
-          ? `https://www.bonial.fr/offres?q=${encodeURIComponent(q)}`
-          : 'https://www.bonial.fr/';
+        const slug = q.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+        const url = slug
+          ? `https://www.bonial.fr/Promos/${encodeURIComponent(slug)}`
+          : 'https://www.bonial.fr/Categories/Supermarches';
         window.open(url, '_blank', 'noopener,noreferrer');
       };
       if (promoSearchBtn) promoSearchBtn.addEventListener('click', openPromoSearch);
@@ -1451,15 +1627,58 @@ window.FORGE_NUTRITION = (() => {
         });
       });
 
-      document.querySelectorAll('.grocery-mini-btn').forEach(btn => {
+      document.querySelectorAll('.pantry-mini-btn[data-gkey]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.gkey;
+          if (n.pantryOwned[key]) delete n.pantryOwned[key];
+          else n.pantryOwned[key] = true;
+          ctx.saveState();
+          renderNutritionView(ctx);
+        });
+      });
+
+      document.querySelectorAll('.grocery-mini-btn[data-action]').forEach(btn => {
         btn.addEventListener('click', () => {
           const key = btn.dataset.gkey;
           const mode = btn.dataset.action;
+          const opTag = btn.dataset.optag || '';
           if (activeGroceryPanel && activeGroceryPanel.key === key && activeGroceryPanel.mode === mode) {
             activeGroceryPanel = null;
-          } else {
-            activeGroceryPanel = { key, mode };
+            renderNutritionView(ctx);
+            return;
           }
+          activeGroceryPanel = { key, mode };
+          if (mode === 'promo' && opTag && !livePriceCache[opTag] && !livePriceLoading[opTag]) {
+            livePriceLoading[opTag] = true;
+            renderNutritionView(ctx);
+            fetchLiveFrenchPrices(opTag).then(() => {
+              if (activeSubTab === 'grocery' && activeGroceryPanel && activeGroceryPanel.key === key && activeGroceryPanel.mode === 'promo') {
+                renderNutritionView(ctx);
+              }
+            });
+          } else {
+            renderNutritionView(ctx);
+          }
+        });
+      });
+
+      document.querySelectorAll('.apply-live-price-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.gkey;
+          const price = Number(btn.dataset.price);
+          const store = btn.dataset.store || '';
+          const name = btn.dataset.name || '';
+          if (Number.isNaN(price) || price < 0) return;
+          delete n.pantryOwned[key];
+          n.grocerySwaps[key] = {
+            name,
+            aisle: btn.dataset.aisle,
+            customPrice: +price.toFixed(2),
+            storeLabel: store
+          };
+          activeGroceryPanel = null;
+          lastBudgetToast = `🏷️ Prix réel appliqué : ${formatEuro(price)} (${store}) pour « ${name} ».`;
+          ctx.saveState();
           renderNutritionView(ctx);
         });
       });
@@ -1477,7 +1696,8 @@ window.FORGE_NUTRITION = (() => {
           n.grocerySwaps[key] = {
             name: btn.dataset.swname,
             aisle: btn.dataset.swaisle,
-            customPrice: null
+            customPrice: null,
+            storeLabel: ''
           };
           activeGroceryPanel = null;
           lastBudgetToast = `🔄 Article remplacé par « ${btn.dataset.swname} ».`;
@@ -1494,10 +1714,12 @@ window.FORGE_NUTRITION = (() => {
           const priceRaw = drawer?.querySelector('.custom-swap-price')?.value;
           const parsedPrice = priceRaw !== '' && priceRaw != null ? Number(String(priceRaw).replace(',', '.')) : null;
           if (!nameVal) return;
+          delete n.pantryOwned[key];
           n.grocerySwaps[key] = {
             name: nameVal,
             aisle: btn.dataset.aisle,
-            customPrice: (parsedPrice !== null && !Number.isNaN(parsedPrice) && parsedPrice >= 0) ? +parsedPrice.toFixed(2) : null
+            customPrice: (parsedPrice !== null && !Number.isNaN(parsedPrice) && parsedPrice >= 0) ? +parsedPrice.toFixed(2) : null,
+            storeLabel: 'Perso'
           };
           activeGroceryPanel = null;
           lastBudgetToast = `✓ « ${nameVal} » enregistré dans ta liste.`;
@@ -1532,14 +1754,16 @@ window.FORGE_NUTRITION = (() => {
           const scopeLbl = n.groceryScope === '3days' ? '3 prochains jours' : 'Semaine (7 jours)';
           const lines = [
             `🛒 LISTE DE COURSES FORGE (${scopeLbl} · ${groups.persons} pers.)`,
-            `💰 Estimé : ~${formatEuro(groups.totalCost)} (Budget : ${n.weeklyBudget} €/sem)`,
+            `💰 Estimé caisse (packs réels) : ~${formatEuro(groups.totalCost)} (Budget : ${n.weeklyBudget} €/sem)`,
             ''
           ];
           groups.forEach(g => {
+            const toBuy = g.items.filter(it => !it.owned);
+            if (!toBuy.length) return;
             lines.push(`${g.displayLabel} (~${formatEuro(g.subtotal)})`);
-            g.items.forEach(it => {
+            toBuy.forEach(it => {
               const mark = n.groceryChecked[it.key] ? '☑' : '☐';
-              lines.push(`${mark} ${it.name} — ${formatQty(it.qty, it.unit)} (~${formatEuro(it.price)})`);
+              lines.push(`${mark} ${it.name} — ${it.buyLabel} (~${formatEuro(it.price)})`);
             });
             lines.push('');
           });

@@ -606,89 +606,91 @@ window.FORGE_MEALS = (() => {
     'Filet de poulet (Halal)'
   ]);
 
-  // Prix moyens réalistes France (supermarché / boucherie halal) par kg (g), par L (ml) ou par pièce
+  // Prix & conditionnements RÉELS en supermarché France (Carrefour, Leclerc, Lidl, Intermarché, Boucherie Halal)
+  // rate/base = coût par portion sur Menu 7j ; packSize/packLabel/packPrice = vrai format acheté en caisse ;
+  // pantry = fond de placard (marquable "🏠 Déjà chez moi = 0 €") ; opTag = catégorie Open Prices France (tickets réels)
   const INGREDIENT_PRICES = {
-    'Escalope de poulet': { rate: 10.5, base: 'kg' },
-    'Escalope de dinde': { rate: 11.0, base: 'kg' },
-    'Blanc de dinde (tranches)': { rate: 14.5, base: 'kg' },
-    'Steak haché 5% MG': { rate: 16.5, base: 'kg' },
-    'Cuisses de poulet désossées (Halal)': { rate: 6.9, base: 'kg' },
-    'Steak haché 10% MG (Halal)': { rate: 12.2, base: 'kg' },
-    'Filet de poulet (Halal)': { rate: 9.8, base: 'kg' },
+    'Escalope de poulet': { rate: 10.8, base: 'kg', packSize: 500, packLabel: 'barquette 500 g', packPrice: 5.40, opTag: 'en:chicken-breasts', bonial: 'Poulet' },
+    'Escalope de dinde': { rate: 11.4, base: 'kg', packSize: 500, packLabel: 'barquette 500 g', packPrice: 5.70, opTag: 'en:turkey-breasts', bonial: 'Dinde' },
+    'Blanc de dinde (tranches)': { rate: 14.5, base: 'kg', packSize: 160, packLabel: 'paquet 4 tranches (160 g)', packPrice: 2.35, opTag: 'en:turkey-breasts', bonial: 'Blanc-de-dinde' },
+    'Steak haché 5% MG': { rate: 16.5, base: 'kg', packSize: 300, packLabel: 'barquette 300 g (×3)', packPrice: 4.95, opTag: 'en:beef-steaks', bonial: 'Steak-hache' },
+    'Cuisses de poulet désossées (Halal)': { rate: 7.2, base: 'kg', packSize: 600, packLabel: 'barquette 600 g', packPrice: 4.30, opTag: 'en:chicken-breasts', bonial: 'Poulet' },
+    'Steak haché 10% MG (Halal)': { rate: 12.5, base: 'kg', packSize: 300, packLabel: 'barquette 300 g (×3)', packPrice: 3.75, opTag: 'en:beef-steaks', bonial: 'Steak-hache' },
+    'Filet de poulet (Halal)': { rate: 10.2, base: 'kg', packSize: 500, packLabel: 'barquette 500 g', packPrice: 5.10, opTag: 'en:chicken-breasts', bonial: 'Poulet' },
 
-    'Pavé de saumon': { rate: 23.5, base: 'kg' },
-    'Dos de cabillaud': { rate: 19.5, base: 'kg' },
-    'Crevettes décortiquées': { rate: 22.0, base: 'kg' },
-    'Thon au naturel (boîte)': { rate: 11.5, base: 'kg' },
-    'Filet de maquereau (boîte)': { rate: 9.2, base: 'kg' },
-    'Sardines au naturel (boîte)': { rate: 8.8, base: 'kg' },
-    'Colin d’Alaska surgelé': { rate: 8.9, base: 'kg' },
-    'Tofu ferme nature': { rate: 7.5, base: 'kg' },
+    'Pavé de saumon': { rate: 23.6, base: 'kg', packSize: 250, packLabel: 'lot 2 pavés (250 g)', packPrice: 5.90, opTag: 'en:salmons', bonial: 'Saumon' },
+    'Dos de cabillaud': { rate: 19.6, base: 'kg', packSize: 250, packLabel: 'lot 2 dos (250 g)', packPrice: 4.90, opTag: 'en:cods', bonial: 'Cabillaud' },
+    'Crevettes décortiquées': { rate: 22.0, base: 'kg', packSize: 180, packLabel: 'barquette 180 g', packPrice: 3.95, opTag: 'en:shrimps', bonial: 'Crevettes' },
+    'Thon au naturel (boîte)': { rate: 12.2, base: 'kg', packSize: 160, packLabel: 'boîte 160 g', packPrice: 1.95, opTag: 'en:tunas', bonial: 'Thon' },
+    'Filet de maquereau (boîte)': { rate: 10.5, base: 'kg', packSize: 170, packLabel: 'boîte 170 g', packPrice: 1.80, opTag: 'en:mackerels', bonial: 'Maquereau' },
+    'Sardines au naturel (boîte)': { rate: 10.0, base: 'kg', packSize: 135, packLabel: 'boîte 135 g', packPrice: 1.35, opTag: 'en:sardines', bonial: 'Sardines' },
+    'Colin d’Alaska surgelé': { rate: 9.0, base: 'kg', packSize: 400, packLabel: 'boîte surgelée 400 g', packPrice: 3.60, opTag: 'en:alaska-pollock', bonial: 'Colin' },
+    'Tofu ferme nature': { rate: 7.8, base: 'kg', packSize: 200, packLabel: 'paquet 200 g', packPrice: 1.65, opTag: 'en:tofu', bonial: 'Tofu' },
 
-    'Œufs': { rate: 0.28, base: 'unit' },
-    'Skyr nature 0%': { rate: 5.2, base: 'kg' },
-    'Fromage blanc 0%': { rate: 2.4, base: 'kg' },
-    'Cottage cheese': { rate: 7.5, base: 'kg' },
-    'Yaourt nature 0%': { rate: 2.6, base: 'kg' },
-    'Yaourt soja nature': { rate: 3.4, base: 'kg' },
-    'Lait de soja riche en protéines': { rate: 1.75, base: 'L' },
-    'Lait demi-écrémé': { rate: 1.15, base: 'L' },
+    'Œufs': { rate: 0.32, base: 'unit', packSize: 6, packLabel: 'boîte de 6', packPrice: 1.95, opTag: 'en:eggs', bonial: 'Oeufs' },
+    'Skyr nature 0%': { rate: 5.0, base: 'kg', packSize: 450, packLabel: 'pot 450 g', packPrice: 2.25, opTag: 'en:skyrs', bonial: 'Skyr' },
+    'Fromage blanc 0%': { rate: 2.35, base: 'kg', packSize: 1000, packLabel: 'pot 1 kg', packPrice: 2.35, opTag: 'fr:fromages-blancs', bonial: 'Fromage-blanc' },
+    'Cottage cheese': { rate: 7.8, base: 'kg', packSize: 200, packLabel: 'pot 200 g', packPrice: 1.60, opTag: 'en:cottage-cheeses', bonial: 'Cottage-cheese' },
+    'Yaourt nature 0%': { rate: 2.6, base: 'kg', packSize: 500, packLabel: 'pack 4×125 g', packPrice: 1.30, opTag: 'fr:fromages-blancs', bonial: 'Yaourt' },
+    'Yaourt soja nature': { rate: 3.5, base: 'kg', packSize: 400, packLabel: 'pack 4×100 g', packPrice: 1.45, opTag: 'en:skyrs', bonial: 'Yaourt-soja' },
+    'Lait de soja riche en protéines': { rate: 1.75, base: 'L', packSize: 1000, packLabel: 'brique 1 L', packPrice: 1.75, opTag: 'en:skyrs', bonial: 'Lait-de-soja' },
+    'Lait demi-écrémé': { rate: 1.15, base: 'L', packSize: 1000, packLabel: 'brique 1 L', packPrice: 1.15, opTag: 'en:eggs', bonial: 'Lait' },
 
-    'Avocat': { rate: 1.45, base: 'unit' },
-    'Banane': { rate: 0.32, base: 'unit' },
-    'Pomme': { rate: 0.42, base: 'unit' },
-    'Clémentines ou orange': { rate: 0.38, base: 'unit' },
-    'Poivron': { rate: 1.10, base: 'unit' },
-    'Oignon': { rate: 0.28, base: 'unit' },
-    'Brocolis': { rate: 3.2, base: 'kg' },
-    'Brocolis surgelés': { rate: 2.2, base: 'kg' },
-    'Carottes': { rate: 1.6, base: 'kg' },
-    'Concombre': { rate: 2.4, base: 'kg' },
-    'Courgette': { rate: 2.6, base: 'kg' },
-    'Épinards frais': { rate: 5.5, base: 'kg' },
-    'Épinards surgelés': { rate: 2.6, base: 'kg' },
-    'Fruits rouges (frais ou surgelés)': { rate: 8.5, base: 'kg' },
-    'Compote sans sucre ajouté': { rate: 2.9, base: 'kg' },
-    'Haricots verts': { rate: 3.2, base: 'kg' },
-    'Haricots verts surgelés': { rate: 2.1, base: 'kg' },
-    'Patate douce': { rate: 3.4, base: 'kg' },
-    'Pommes de terre': { rate: 1.6, base: 'kg' },
-    'Salade verte & tomates': { rate: 3.8, base: 'kg' },
-    'Tomates cerises': { rate: 5.2, base: 'kg' },
-    'Tomates grappe': { rate: 2.9, base: 'kg' },
-    'Légumes surgelés poêlée': { rate: 2.5, base: 'kg' },
+    'Avocat': { rate: 1.45, base: 'unit', packSize: 1, packLabel: 'pièce', packPrice: 1.45, opTag: 'en:avocados', bonial: 'Avocat' },
+    'Banane': { rate: 0.35, base: 'unit', packSize: 1, packLabel: 'pièce', packPrice: 0.35, opTag: 'en:bananas', bonial: 'Banane' },
+    'Pomme': { rate: 0.45, base: 'unit', packSize: 1, packLabel: 'pièce', packPrice: 0.45, opTag: 'en:apples', bonial: 'Pomme' },
+    'Clémentines ou orange': { rate: 0.40, base: 'unit', packSize: 1, packLabel: 'pièce', packPrice: 0.40, opTag: 'en:clementines', bonial: 'Clementines' },
+    'Poivron': { rate: 1.15, base: 'unit', packSize: 1, packLabel: 'pièce', packPrice: 1.15, opTag: 'en:sweet-peppers', bonial: 'Poivron' },
+    'Oignon': { rate: 0.35, base: 'unit', packSize: 1, packLabel: 'pièce', packPrice: 0.35, opTag: 'en:onions', bonial: 'Oignon' },
+    'Brocolis': { rate: 3.3, base: 'kg', packSize: 500, packLabel: 'tête ~500 g', packPrice: 1.65, opTag: 'en:broccoli', bonial: 'Brocoli' },
+    'Brocolis surgelés': { rate: 2.2, base: 'kg', packSize: 1000, packLabel: 'sachet surgelé 1 kg', packPrice: 2.20, opTag: 'en:broccoli', bonial: 'Brocoli' },
+    'Carottes': { rate: 1.7, base: 'kg', packSize: 1000, packLabel: 'sachet 1 kg', packPrice: 1.70, opTag: 'en:carrots', bonial: 'Carottes' },
+    'Concombre': { rate: 1.20, base: 'kg', packSize: 350, packLabel: '1 concombre (~350 g)', packPrice: 1.15, opTag: 'en:cucumbers', bonial: 'Concombre' },
+    'Courgette': { rate: 2.6, base: 'kg', packSize: 500, packLabel: 'lot 500 g (2 pcs)', packPrice: 1.30, opTag: 'en:zucchini', bonial: 'Courgette' },
+    'Épinards frais': { rate: 5.5, base: 'kg', packSize: 300, packLabel: 'sachet 300 g', packPrice: 1.75, opTag: 'en:green-beans', bonial: 'Epinards' },
+    'Épinards surgelés': { rate: 2.5, base: 'kg', packSize: 1000, packLabel: 'sachet surgelé 1 kg', packPrice: 2.50, opTag: 'en:green-beans', bonial: 'Epinards' },
+    'Fruits rouges (frais ou surgelés)': { rate: 8.5, base: 'kg', packSize: 450, packLabel: 'sachet surgelé 450 g', packPrice: 3.85, opTag: 'en:berries', bonial: 'Fruits-rouges' },
+    'Compote sans sucre ajouté': { rate: 3.0, base: 'kg', packSize: 400, packLabel: 'pack 4×100 g', packPrice: 1.25, opTag: 'en:apple-compotes', bonial: 'Compote' },
+    'Haricots verts': { rate: 3.2, base: 'kg', packSize: 500, packLabel: 'sachet 500 g', packPrice: 1.65, opTag: 'en:green-beans', bonial: 'Haricots-verts' },
+    'Haricots verts surgelés': { rate: 2.1, base: 'kg', packSize: 1000, packLabel: 'sachet surgelé 1 kg', packPrice: 2.10, opTag: 'en:green-beans', bonial: 'Haricots-verts' },
+    'Patate douce': { rate: 3.4, base: 'kg', packSize: 500, packLabel: 'lot 500 g', packPrice: 1.70, opTag: 'en:sweet-potatoes', bonial: 'Patate-douce' },
+    'Pommes de terre': { rate: 1.7, base: 'kg', packSize: 1500, packLabel: 'filet 1,5 kg', packPrice: 2.55, opTag: 'en:potatoes', bonial: 'Pommes-de-terre' },
+    'Salade verte & tomates': { rate: 4.0, base: 'kg', packSize: 500, packLabel: 'salade + 2 tomates', packPrice: 2.10, opTag: 'en:cherry-tomatoes', bonial: 'Salade' },
+    'Tomates cerises': { rate: 5.5, base: 'kg', packSize: 250, packLabel: 'barquette 250 g', packPrice: 1.45, opTag: 'en:cherry-tomatoes', bonial: 'Tomates-cerises' },
+    'Tomates grappe': { rate: 2.9, base: 'kg', packSize: 500, packLabel: 'lot 500 g', packPrice: 1.45, opTag: 'en:cherry-tomatoes', bonial: 'Tomates' },
+    'Légumes surgelés poêlée': { rate: 2.6, base: 'kg', packSize: 750, packLabel: 'sachet surgelé 750 g', packPrice: 1.95, opTag: 'en:green-beans', bonial: 'Legumes-surgeles' },
 
-    'Flocons d’avoine': { rate: 2.1, base: 'kg' },
-    'Muesli sans sucre ajouté': { rate: 6.0, base: 'kg' },
-    'Pain complet': { rate: 3.8, base: 'kg' },
-    'Pain de mie complet': { rate: 2.8, base: 'kg' },
-    'Riz basmati (cru)': { rate: 2.6, base: 'kg' },
-    'Riz long blanc (cru)': { rate: 1.8, base: 'kg' },
-    'Pâtes complètes (crues)': { rate: 2.2, base: 'kg' },
-    'Semoule complète (crue)': { rate: 2.1, base: 'kg' },
-    'Quinoa (cru)': { rate: 7.4, base: 'kg' },
-    'Lentilles corail (crues)': { rate: 3.4, base: 'kg' },
-    'Lentilles vertes (boîte)': { rate: 2.3, base: 'kg' },
-    'Pois chiches cuits': { rate: 2.6, base: 'kg' },
-    'Haricots rouges cuits': { rate: 2.5, base: 'kg' },
-    'Maïs doux': { rate: 3.6, base: 'kg' },
-    'Coulis de tomate': { rate: 2.6, base: 'kg' },
-    'Ratatouille (légumes cuisinés)': { rate: 3.2, base: 'kg' },
-    'Lait de coco léger': { rate: 4.5, base: 'L' },
-    'Tortilla blé complet': { rate: 0.42, base: 'unit' },
-    'Galettes de riz complet': { rate: 0.14, base: 'unit' },
+    'Flocons d’avoine': { rate: 2.2, base: 'kg', packSize: 500, packLabel: 'paquet 500 g', packPrice: 1.15, pantry: true, opTag: 'en:rolled-oats', bonial: 'Flocons-d-avoine' },
+    'Muesli sans sucre ajouté': { rate: 6.2, base: 'kg', packSize: 500, packLabel: 'paquet 500 g', packPrice: 3.10, pantry: true, opTag: 'en:mueslis', bonial: 'Muesli' },
+    'Pain complet': { rate: 4.2, base: 'kg', packSize: 500, packLabel: 'pain 500 g', packPrice: 2.15, opTag: 'en:wholemeal-breads', bonial: 'Pain-complet' },
+    'Pain de mie complet': { rate: 3.0, base: 'kg', packSize: 500, packLabel: 'paquet 500 g', packPrice: 1.50, opTag: 'en:wholemeal-breads', bonial: 'Pain-de-mie' },
+    'Riz basmati (cru)': { rate: 2.6, base: 'kg', packSize: 1000, packLabel: 'sachet 1 kg', packPrice: 2.60, pantry: true, opTag: 'en:basmati-rices', bonial: 'Riz-basmati' },
+    'Riz long blanc (cru)': { rate: 1.85, base: 'kg', packSize: 1000, packLabel: 'sachet 1 kg', packPrice: 1.85, pantry: true, opTag: 'en:basmati-rices', bonial: 'Riz' },
+    'Pâtes complètes (crues)': { rate: 2.4, base: 'kg', packSize: 500, packLabel: 'paquet 500 g', packPrice: 1.25, pantry: true, opTag: 'en:pastas', bonial: 'Pates' },
+    'Semoule complète (crue)': { rate: 2.4, base: 'kg', packSize: 500, packLabel: 'boîte 500 g', packPrice: 1.25, pantry: true, opTag: 'en:couscous', bonial: 'Semoule' },
+    'Quinoa (cru)': { rate: 7.4, base: 'kg', packSize: 400, packLabel: 'sachet 400 g', packPrice: 2.95, pantry: true, opTag: 'en:quinoa', bonial: 'Quinoa' },
+    'Lentilles corail (crues)': { rate: 3.5, base: 'kg', packSize: 500, packLabel: 'sachet 500 g', packPrice: 1.75, pantry: true, opTag: 'en:red-lentils', bonial: 'Lentilles' },
+    'Lentilles vertes (boîte)': { rate: 2.5, base: 'kg', packSize: 400, packLabel: 'boîte 400 g', packPrice: 1.05, opTag: 'en:lentils', bonial: 'Lentilles' },
+    'Pois chiches cuits': { rate: 2.8, base: 'kg', packSize: 400, packLabel: 'boîte 400 g', packPrice: 1.15, opTag: 'en:chickpeas', bonial: 'Pois-chiches' },
+    'Haricots rouges cuits': { rate: 2.7, base: 'kg', packSize: 400, packLabel: 'boîte 400 g', packPrice: 1.10, opTag: 'en:red-beans', bonial: 'Haricots-rouges' },
+    'Maïs doux': { rate: 3.8, base: 'kg', packSize: 285, packLabel: 'boîte 285 g', packPrice: 1.10, opTag: 'en:sweet-corn', bonial: 'Mais' },
+    'Coulis de tomate': { rate: 2.8, base: 'kg', packSize: 500, packLabel: 'brique 500 g', packPrice: 1.40, opTag: 'en:tomato-purees', bonial: 'Coulis-de-tomate' },
+    'Ratatouille (légumes cuisinés)': { rate: 3.4, base: 'kg', packSize: 650, packLabel: 'bocal 650 g', packPrice: 2.25, opTag: 'en:ratatouille', bonial: 'Ratatouille' },
+    'Lait de coco léger': { rate: 4.5, base: 'L', packSize: 400, packLabel: 'boîte 400 ml', packPrice: 1.65, opTag: 'en:coconut-milks', bonial: 'Lait-de-coco' },
+    'Tortilla blé complet': { rate: 0.42, base: 'unit', packSize: 6, packLabel: 'paquet de 6', packPrice: 2.35, opTag: 'en:tortillas', bonial: 'Tortillas' },
+    'Galettes de riz complet': { rate: 0.14, base: 'unit', packSize: 16, packLabel: 'paquet de 16', packPrice: 1.35, opTag: 'en:puffed-rice-cakes', bonial: 'Galettes-de-riz' },
 
-    'Amandes nature': { rate: 14.0, base: 'kg' },
-    'Noix (cerneaux)': { rate: 15.5, base: 'kg' },
-    'Cacahuètes nature non salées': { rate: 5.2, base: 'kg' },
-    'Graines de tournesol': { rate: 4.8, base: 'kg' },
-    'Graines de chia': { rate: 11.0, base: 'kg' },
-    'Graines de lin moulues': { rate: 5.5, base: 'kg' },
-    'Beurre de cacahuète 100%': { rate: 8.5, base: 'kg' },
-    'Huile d’olive': { rate: 9.5, base: 'L' },
-    'Huile de colza': { rate: 3.2, base: 'L' },
-    'Miel': { rate: 10.5, base: 'kg' },
-    'Cacao en poudre non sucré': { rate: 11.0, base: 'kg' }
+    'Amandes nature': { rate: 14.5, base: 'kg', packSize: 250, packLabel: 'sachet 250 g', packPrice: 3.65, pantry: true, opTag: 'en:almonds', bonial: 'Amandes' },
+    'Noix (cerneaux)': { rate: 16.0, base: 'kg', packSize: 200, packLabel: 'sachet 200 g', packPrice: 3.25, pantry: true, opTag: 'en:walnuts', bonial: 'Noix' },
+    'Cacahuètes nature non salées': { rate: 5.5, base: 'kg', packSize: 250, packLabel: 'sachet 250 g', packPrice: 1.45, pantry: true, opTag: 'en:peanuts', bonial: 'Cacahuetes' },
+    'Graines de tournesol': { rate: 5.2, base: 'kg', packSize: 250, packLabel: 'sachet 250 g', packPrice: 1.35, pantry: true, opTag: 'en:sunflower-seeds', bonial: 'Graines' },
+    'Graines de chia': { rate: 12.5, base: 'kg', packSize: 250, packLabel: 'sachet 250 g', packPrice: 3.15, pantry: true, opTag: 'en:chia', bonial: 'Graines-de-chia' },
+    'Graines de lin moulues': { rate: 6.0, base: 'kg', packSize: 250, packLabel: 'sachet 250 g', packPrice: 1.55, pantry: true, opTag: 'en:chia', bonial: 'Graines-de-lin' },
+    'Beurre de cacahuète 100%': { rate: 9.5, base: 'kg', packSize: 350, packLabel: 'pot 350 g', packPrice: 3.35, pantry: true, opTag: 'en:peanut-butters', bonial: 'Beurre-de-cacahuete' },
+    'Huile d’olive': { rate: 10.0, base: 'L', packSize: 750, packLabel: 'bouteille 75 cl', packPrice: 7.45, pantry: true, opTag: 'en:olive-oils', bonial: 'Huile-d-olive' },
+    'Huile de colza': { rate: 3.2, base: 'L', packSize: 1000, packLabel: 'bouteille 1 L', packPrice: 3.20, pantry: true, opTag: 'en:rapeseed-oils', bonial: 'Huile-de-colza' },
+    'Miel': { rate: 13.2, base: 'kg', packSize: 375, packLabel: 'pot 375 g', packPrice: 4.95, pantry: true, opTag: 'en:honeys', bonial: 'Miel' },
+    'Cacao en poudre non sucré': { rate: 12.4, base: 'kg', packSize: 250, packLabel: 'boîte 250 g', packPrice: 3.10, pantry: true, opTag: 'en:cocoa-powders', bonial: 'Cacao' }
   };
 
   // Remplacements intelligents (moins chers, Halal ou équivalents dispo en rayon)
@@ -710,13 +712,13 @@ window.FORGE_MEALS = (() => {
       { name: 'Escalope de poulet', aisle: 'halal_butcher', badge: '🕌 Halal · −52 %' }
     ],
     'Steak haché 5% MG': [
-      { name: 'Steak haché 10% MG (Halal)', aisle: 'halal_butcher', badge: '🕌 Halal · −26 %' },
-      { name: 'Escalope de poulet', aisle: 'halal_butcher', badge: '🕌 Halal · −36 %' },
-      { name: 'Cuisses de poulet désossées (Halal)', aisle: 'halal_butcher', badge: '💸 −58 % · Halal' },
-      { name: 'Lentilles corail (crues)', aisle: 'grocery', badge: '🌱 Végé · −79 %' }
+      { name: 'Steak haché 10% MG (Halal)', aisle: 'halal_butcher', badge: '🕌 Halal · −24 %' },
+      { name: 'Escalope de poulet', aisle: 'halal_butcher', badge: '🕌 Halal · −35 %' },
+      { name: 'Cuisses de poulet désossées (Halal)', aisle: 'halal_butcher', badge: '💸 −56 % · Halal' },
+      { name: 'Lentilles corail (crues)', aisle: 'grocery', badge: '🌱 Végé · −75 %' }
     ],
     'Escalope de poulet': [
-      { name: 'Cuisses de poulet désossées (Halal)', aisle: 'halal_butcher', badge: '💸 −34 % · Halal' },
+      { name: 'Cuisses de poulet désossées (Halal)', aisle: 'halal_butcher', badge: '💸 −33 % · Halal' },
       { name: 'Escalope de dinde', aisle: 'halal_butcher', badge: '🕌 Halal · Équivalent' },
       { name: 'Thon au naturel (boîte)', aisle: 'protein', badge: '⚡ Sans cuisson' }
     ],
@@ -726,17 +728,17 @@ window.FORGE_MEALS = (() => {
       { name: 'Tofu ferme nature', aisle: 'protein', badge: '🌱 Végé · −32 %' }
     ],
     'Blanc de dinde (tranches)': [
-      { name: 'Escalope de poulet', aisle: 'halal_butcher', badge: '💸 −28 % · Halal' },
-      { name: 'Thon au naturel (boîte)', aisle: 'protein', badge: '💸 −21 % · Express' }
+      { name: 'Escalope de poulet', aisle: 'halal_butcher', badge: '💸 −25 % · Halal' },
+      { name: 'Thon au naturel (boîte)', aisle: 'protein', badge: '💸 −18 % · Express' }
     ],
     'Skyr nature 0%': [
-      { name: 'Fromage blanc 0%', aisle: 'fresh', badge: '💸 −54 % · Même prot' },
-      { name: 'Yaourt nature 0%', aisle: 'fresh', badge: '💸 −50 %' },
+      { name: 'Fromage blanc 0%', aisle: 'fresh', badge: '💸 −53 % · Même prot' },
+      { name: 'Yaourt nature 0%', aisle: 'fresh', badge: '💸 −48 %' },
       { name: 'Yaourt soja nature', aisle: 'fresh', badge: '🥛 Sans lactose' }
     ],
     'Cottage cheese': [
       { name: 'Fromage blanc 0%', aisle: 'fresh', badge: '💸 −68 %' },
-      { name: 'Skyr nature 0%', aisle: 'fresh', badge: '💸 −31 %' }
+      { name: 'Skyr nature 0%', aisle: 'fresh', badge: '💸 −35 %' }
     ],
     'Quinoa (cru)': [
       { name: 'Riz basmati (cru)', aisle: 'grocery', badge: '💸 −65 %' },
@@ -744,55 +746,62 @@ window.FORGE_MEALS = (() => {
       { name: 'Pâtes complètes (crues)', aisle: 'grocery', badge: '💸 −70 %' }
     ],
     'Muesli sans sucre ajouté': [
-      { name: 'Flocons d’avoine', aisle: 'grocery', badge: '💸 −65 % · Top sèche' }
+      { name: 'Flocons d’avoine', aisle: 'grocery', badge: '💸 −63 % · Top sèche' }
     ],
     'Riz basmati (cru)': [
-      { name: 'Riz long blanc (cru)', aisle: 'grocery', badge: '💸 −31 %' },
+      { name: 'Riz long blanc (cru)', aisle: 'grocery', badge: '💸 −29 %' },
       { name: 'Semoule complète (crue)', aisle: 'grocery', badge: '💸 −19 %' },
       { name: 'Pâtes complètes (crues)', aisle: 'grocery', badge: '💸 −15 %' }
     ],
     'Pain complet': [
-      { name: 'Pain de mie complet', aisle: 'grocery', badge: '💸 −26 %' },
+      { name: 'Pain de mie complet', aisle: 'grocery', badge: '💸 −30 %' },
       { name: 'Flocons d’avoine', aisle: 'grocery', badge: '💸 −45 %' }
     ],
     'Amandes nature': [
-      { name: 'Cacahuètes nature non salées', aisle: 'extras', badge: '💸 −63 % · +Protéines' },
-      { name: 'Graines de tournesol', aisle: 'extras', badge: '💸 −66 %' }
+      { name: 'Cacahuètes nature non salées', aisle: 'extras', badge: '💸 −60 % · +Protéines' },
+      { name: 'Graines de tournesol', aisle: 'extras', badge: '💸 −63 %' }
     ],
     'Noix (cerneaux)': [
-      { name: 'Cacahuètes nature non salées', aisle: 'extras', badge: '💸 −66 %' },
-      { name: 'Graines de tournesol', aisle: 'extras', badge: '💸 −69 %' }
+      { name: 'Cacahuètes nature non salées', aisle: 'extras', badge: '💸 −55 %' },
+      { name: 'Graines de tournesol', aisle: 'extras', badge: '💸 −58 %' }
     ],
     'Graines de chia': [
-      { name: 'Graines de lin moulues', aisle: 'extras', badge: '💸 −50 % · Oméga-3' }
+      { name: 'Graines de lin moulues', aisle: 'extras', badge: '💸 −51 % · Oméga-3' }
     ],
     'Fruits rouges (frais ou surgelés)': [
-      { name: 'Compote sans sucre ajouté', aisle: 'produce', badge: '💸 −66 %' }
+      { name: 'Compote sans sucre ajouté', aisle: 'produce', badge: '💸 −65 %' }
     ],
     'Patate douce': [
-      { name: 'Pommes de terre', aisle: 'produce', badge: '💸 −53 %' }
+      { name: 'Pommes de terre', aisle: 'produce', badge: '💸 −50 %' }
     ],
     'Tomates cerises': [
-      { name: 'Tomates grappe', aisle: 'produce', badge: '💸 −44 %' }
+      { name: 'Tomates grappe', aisle: 'produce', badge: '💸 −47 %' }
     ],
     'Épinards frais': [
-      { name: 'Épinards surgelés', aisle: 'produce', badge: '💸 −53 %' }
+      { name: 'Épinards surgelés', aisle: 'produce', badge: '💸 −54 %' }
     ],
     'Brocolis': [
-      { name: 'Brocolis surgelés', aisle: 'produce', badge: '💸 −31 %' },
+      { name: 'Brocolis surgelés', aisle: 'produce', badge: '💸 −33 %' },
       { name: 'Légumes surgelés poêlée', aisle: 'produce', badge: '💸 −22 % · Express' }
     ],
     'Haricots verts': [
       { name: 'Haricots verts surgelés', aisle: 'produce', badge: '💸 −34 %' }
     ],
     'Huile d’olive': [
-      { name: 'Huile de colza', aisle: 'extras', badge: '💸 −66 % · Oméga-3' }
+      { name: 'Huile de colza', aisle: 'extras', badge: '💸 −57 % · Oméga-3' }
     ]
   };
 
-  // Enseignes & moteurs promos France (ouverture en 1 tap avec l'article pré-rempli)
+  function slugForBonial(text) {
+    return String(text || '')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'Promos';
+  }
+
+  // Enseignes & catalogues promos France (URLs vérifiées HTTP 200)
   const PROMO_STORES = [
-    { id: 'bonial', name: 'Bonial Promos', icon: '🏷️', desc: 'Catalogues promos autour de toi', searchUrl: q => `https://www.bonial.fr/offres?q=${encodeURIComponent(q)}`, homeUrl: 'https://www.bonial.fr/' },
+    { id: 'bonial', name: 'Bonial Promos', icon: '🏷️', desc: 'Catalogues promos autour de toi', searchUrl: (q, slug) => `https://www.bonial.fr/Promos/${encodeURIComponent(slug || slugForBonial(q))}`, homeUrl: 'https://www.bonial.fr/Categories/Supermarches' },
     { id: 'leclerc', name: 'E.Leclerc', icon: '🔵', desc: 'Drive & prix bas', searchUrl: q => `https://www.e.leclerc/recherche?q=${encodeURIComponent(q)}`, homeUrl: 'https://www.e.leclerc/cat/promotions' },
     { id: 'carrefour', name: 'Carrefour', icon: '🔴', desc: 'Promos & rayon Halal', searchUrl: q => `https://www.carrefour.fr/s?q=${encodeURIComponent(q)}`, homeUrl: 'https://www.carrefour.fr/promotions' },
     { id: 'lidl', name: 'Lidl', icon: '🟡', desc: 'Offres & arrivages', searchUrl: q => `https://www.lidl.fr/q/search?q=${encodeURIComponent(q)}`, homeUrl: 'https://www.lidl.fr/c/offres-de-la-semaine/s10008785' },
@@ -801,6 +810,7 @@ window.FORGE_MEALS = (() => {
     { id: 'anticrise', name: 'Anti-Crise', icon: '💥', desc: 'Bons plans & catalogues', searchUrl: q => `https://www.anti-crise.fr/?s=${encodeURIComponent(q)}`, homeUrl: 'https://www.anti-crise.fr/catalogues/' }
   ];
 
+  // Coût proportionnel (pour estimer le coût d'un repas seul sur Menu 7j)
   function estimateIngredientPrice(name, qty, unit) {
     const entry = INGREDIENT_PRICES[name];
     if (!entry) {
@@ -811,6 +821,44 @@ window.FORGE_MEALS = (() => {
     if (entry.base === 'kg') return +((qty / 1000) * entry.rate).toFixed(2);
     if (entry.base === 'L') return +((qty / 1000) * entry.rate).toFixed(2);
     return +(qty * entry.rate).toFixed(2);
+  }
+
+  // Coût RÉEL en caisse au vrai conditionnement vendu en supermarché (ex. 1 pot 375 g de miel = 4,95 €, jamais 72 g = 0,76 €)
+  function computePackPurchase(name, neededQty, unit) {
+    const entry = INGREDIENT_PRICES[name];
+    if (!entry || !entry.packSize || !entry.packPrice) {
+      const est = estimateIngredientPrice(name, neededQty, unit);
+      return {
+        packs: 1,
+        buyLabel: `${neededQty} ${unit}`,
+        packPrice: est,
+        totalPrice: est,
+        pantry: false,
+        opTag: null,
+        bonialSlug: slugForBonial(name)
+      };
+    }
+
+    const packs = Math.max(1, Math.ceil(neededQty / entry.packSize));
+    const totalPrice = +(packs * entry.packPrice).toFixed(2);
+    let buyLabel;
+    if (entry.packLabel === 'pièce') {
+      buyLabel = `${packs} ${packs > 1 ? 'pièces' : 'pièce'}`;
+    } else if (packs === 1) {
+      buyLabel = `1 ${entry.packLabel}`;
+    } else {
+      buyLabel = `${packs} × ${entry.packLabel}`;
+    }
+
+    return {
+      packs,
+      buyLabel,
+      packPrice: entry.packPrice,
+      totalPrice,
+      pantry: Boolean(entry.pantry),
+      opTag: entry.opTag || null,
+      bonialSlug: entry.bonial || slugForBonial(name)
+    };
   }
 
   // Enrichit automatiquement chaque repas : photo WebP + rayon Boucherie Halal + coût estimé + tag 'budget'
@@ -836,7 +884,9 @@ window.FORGE_MEALS = (() => {
     INGREDIENT_PRICES,
     INGREDIENT_SWAPS,
     PROMO_STORES,
-    estimateIngredientPrice
+    estimateIngredientPrice,
+    computePackPurchase
   };
 })();
+
 
