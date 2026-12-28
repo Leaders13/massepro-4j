@@ -465,10 +465,53 @@
     } catch (e) {}
   }
 
+  const DAILY_MOTIVATION = {
+    1: '🔥 Lundi Force : on attaque la semaine fort — chaque kilo compte !',
+    2: '🦵 Mardi Jambes : c’est la séance qui brûle le plus de calories, lâche rien !',
+    3: '🔋 Mercredi Récup : tes muscles grossissent pendant le repos (ou petit cardio tapis 15 % !).',
+    4: '💪 Jeudi Volume Haut : congestion maximale, on sculpte le haut du corps !',
+    5: '🚀 Vendredi Volume Bas : dernière séance de la semaine, finis comme un champion !',
+    6: '🌿 Samedi Repos actif : reste hydraté et garde le cap sur ton objectif.',
+    0: '🎯 Dimanche Bilan : prépare tes charges pour démarrer lundi encore plus fort !'
+  };
+
+  function getExerciseMotivation(doneExos, totalExos, exName) {
+    const remaining = totalExos - doneExos;
+    if (remaining === 1) {
+      return {
+        text: `🚀 Bravo ! ${exName} validé — plus qu’UN seul exercice, tu y es presque !`,
+        voice: `Bravo ! ${exName} terminé ! Plus qu'un seul exercice, tu y es presque !`
+      };
+    }
+    if (doneExos === 1) {
+      return {
+        text: `🔥 Super départ ! ${exName} plié (${doneExos}/${totalExos}) — continue sur cette lancée !`,
+        voice: `Super départ ! ${exName} terminé, continue comme ça !`
+      };
+    }
+    if (doneExos >= Math.ceil(totalExos / 2)) {
+      return {
+        text: `💪 Déjà plus de la moitié (${doneExos}/${totalExos}) ! Tu gères grave, lâche rien !`,
+        voice: `Bravo ! Plus de la moitié de la séance est faite, ne lâche rien !`
+      };
+    }
+    return {
+      text: `⚡ Bien joué ! ${exName} validé (${doneExos}/${totalExos}) — on garde le rythme !`,
+      voice: `Bien joué ! ${exName} validé !`
+    };
+  }
+
   function soundSetDone() {
     playTone(587.3, 85, 'triangle', 0.14, 0);
     playTone(880, 130, 'triangle', 0.14, 80);
     if (navigator.vibrate) navigator.vibrate(40);
+  }
+  function soundExerciseDone() {
+    playTone(587.3, 95, 'triangle', 0.17, 0);
+    playTone(739.9, 95, 'triangle', 0.17, 90);
+    playTone(880, 95, 'triangle', 0.17, 180);
+    playTone(1174.6, 220, 'triangle', 0.2, 270);
+    if (navigator.vibrate) navigator.vibrate([70, 50, 120]);
   }
   function soundCountdownTick() { playTone(720, 75, 'sine', 0.13, 0); }
   function soundRestFinished(nextWeight, nextReps) {
@@ -479,13 +522,17 @@
     if (nextWeight !== undefined) speakFr(`Repos terminé ! C'est reparti, ${nextWeight} kilos, ${nextReps} répétitions.`);
     else speakFr("Repos terminé ! C'est reparti.");
   }
-  function soundCelebration(withCardio) {
+  function soundCelebration(withCardio, weekComplete = false) {
     playTone(523.25, 110, 'triangle', 0.18, 0);
     playTone(659.25, 110, 'triangle', 0.18, 110);
     playTone(783.99, 110, 'triangle', 0.18, 220);
     playTone(1046.5, 340, 'triangle', 0.22, 330);
     if (navigator.vibrate) navigator.vibrate([100, 60, 100, 60, 220]);
-    speakFr(withCardio ? "Énorme ! Musculation et cardio validés ! Bravo !" : "Bravo ! Séance de musculation validée !");
+    if (weekComplete) {
+      speakFr("Félicitations ! Tu as bouclé les 4 séances de la semaine ! Quel mental !");
+    } else {
+      speakFr(withCardio ? "Félicitations ! Musculation et cardio validés ! Tu as tout donné !" : "Félicitations ! Tu as fini ta séance !");
+    }
   }
 
   /* ============================================================
@@ -1155,6 +1202,10 @@
           <p class="text-xs muted" style="margin:5px 0 0;">${dayObj.focus} · ${dayObj.exercises.length} exercices · ${totalSets} séries</p>
         </div>
 
+        <div class="coach-banner badge-primary" style="font-size:12px;">
+          ${DAILY_MOTIVATION[dayObj.dayIndex] || '🔥 Donne tout sur cette séance !'}
+        </div>
+
         <div class="grid-3">
           <div class="subpanel" style="padding:9px 10px;">
             <div class="text-xs muted">Muscu est.</div>
@@ -1238,6 +1289,9 @@
         <div>
           <h2 class="h2">${dayObj.dayName} — ${dayObj.title}</h2>
           <p class="text-xs muted" style="margin:5px 0 0;">${dayObj.focus}</p>
+        </div>
+        <div class="coach-banner badge-success" style="font-size:12px;">
+          ${DAILY_MOTIVATION[dayObj.dayIndex] || '🌿 Profite de ta récup pour revenir plus fort !'}
         </div>
         <div class="subpanel stack-sm">
           ${dayObj.tips.map(t => `<div class="text-xs" style="display:flex; gap:8px;"><span class="text-primary">•</span><span>${t}</span></div>`).join('')}
@@ -1701,6 +1755,16 @@
             </div>
           ` : ''}
 
+          ${!allSetsDoneInExo && remainingUndoneAfterThis === 0 ? `
+            <div class="coach-banner badge-success" style="text-align:center;">
+              🏁 DERNIÈRE SÉRIE DE LA SÉANCE ! Tu y es presque, donne tout !
+            </div>
+          ` : (!allSetsDoneInExo && activeSetIdx === curLog.sets.length - 1 ? `
+            <div class="coach-banner badge-warning" style="text-align:center;">
+              ⚡ Dernière série de ${ex.name} — finis propre et fort !
+            </div>
+          ` : '')}
+
           <button id="btn-complete-set" type="button" class="btn btn-primary">${ctaText}</button>
         </section>
       </div>
@@ -1840,12 +1904,27 @@
     const nextUndoneExoIdx = logs.findIndex((l, idx) => idx > exoIndex && l.sets.some(s => !s.done));
     const anyUndoneExoIdx = logs.findIndex(l => l.sets.some(s => !s.done));
     if (!hasNextSetSameExo && nextUndoneExoIdx === -1 && anyUndoneExoIdx === -1) {
-      soundSetDone();
+      soundExerciseDone();
       openCardioFinisherGate();
       return;
     }
 
-    soundSetDone();
+    let motivationText = null;
+    if (!hasNextSetSameExo) {
+      const doneExos = logs.filter(l => l.sets.every(s => s.done)).length;
+      const curExName = EXERCISES[curLog.exerciseId].name;
+      const mot = getExerciseMotivation(doneExos, logs.length, curExName);
+      motivationText = mot.text;
+      soundExerciseDone();
+      speakFr(mot.voice);
+    } else {
+      soundSetDone();
+      if (activeSetIdx === curLog.sets.length - 2) {
+        motivationText = `⚡ Encore 1 série et ${EXERCISES[curLog.exerciseId].name} est bouclé !`;
+      } else {
+        motivationText = `✓ Série ${activeSetIdx + 1} validée — super rythme, récupère bien !`;
+      }
+    }
 
     let nextExoIdx = exoIndex;
     let nextSetIdx = activeSetIdx + 1;
@@ -1864,6 +1943,8 @@
     startRestTimer({
       seconds: curLog.restSec,
       badge: hasNextSetSameExo ? `Série ${activeSetIdx + 1}/${curLog.sets.length} validée` : `Exo ${exoIndex + 1} terminé ✓`,
+      motivationText,
+      isExoDone: !hasNextSetSameExo,
       coachMsg: coachRestMsg,
       nextTitle: `${nextEx.name} (${nextVar.label}) · S${nextSetIdx + 1}/${nextLog.sets.length}`,
       nextWeight: nextSet.weight,
@@ -1889,6 +1970,7 @@
   const restSubtextEl = document.getElementById('rest-subtext');
   const restStatusPillEl = document.getElementById('rest-status-pill');
   const restSetBadgeEl = document.getElementById('rest-set-badge');
+  const restMotivationEl = document.getElementById('rest-motivation-banner');
   const restCoachNoteEl = document.getElementById('rest-coach-note');
   const restDeltaBadgeEl = document.getElementById('rest-delta-badge');
   const restNextTitleEl = document.getElementById('rest-next-title');
@@ -1932,13 +2014,20 @@
     }
   }
 
-  function startRestTimer({ seconds, badge, coachMsg, nextTitle, nextWeight, nextReps, nextMachine, deltaKg, plates, barWeight, onContinue }) {
+  function startRestTimer({ seconds, badge, motivationText, isExoDone, coachMsg, nextTitle, nextWeight, nextReps, nextMachine, deltaKg, plates, barWeight, onContinue }) {
     stopRestTimer();
     restTimer = { active: true, paused: false, finished: false, totalSec: seconds, remainingSec: seconds, intervalId: null, nextWeight, nextReps, onContinue };
     restSetBadgeEl.textContent = badge;
     restNextTitleEl.textContent = nextTitle;
     restNextTargetEl.textContent = `${nextWeight} kg × ${nextReps} reps`;
     restNextMachineEl.textContent = nextMachine;
+
+    if (motivationText) {
+      restMotivationEl.textContent = motivationText;
+      restMotivationEl.className = `coach-banner ${isExoDone ? 'badge-success' : 'badge-primary'}`;
+    } else {
+      restMotivationEl.className = 'coach-banner hidden';
+    }
 
     if (coachMsg) {
       restCoachNoteEl.textContent = coachMsg.text;
@@ -2355,38 +2444,62 @@
     if (appState.history.length > 60) appState.history.pop();
     saveState();
 
-    soundCelebration(Boolean(cardioResult));
+    const weekWorkouts = WEEK_PLAN.filter(d => d.type === 'workout');
+    const weekDoneCount = weekWorkouts.filter(d => Boolean(appState.completedThisWeek[d.id])).length;
+    const weekComplete = Boolean(session) && weekDoneCount >= weekWorkouts.length;
+
+    soundCelebration(Boolean(cardioResult), weekComplete);
     activeWorkout = null;
     currentView = 'summary';
-    headerTitleEl.textContent = cardioResult ? 'BRAVO ! Séance + Cardio' : 'Séance validée !';
+    headerTitleEl.textContent = weekComplete
+      ? '🏆 SEMAINE 4/4 COMPLÈTE !'
+      : (cardioResult ? 'FÉLICITATIONS ! Muscu + Cardio' : 'FÉLICITATIONS ! Séance finie');
     headerSubtitleEl.textContent = `${totalKcal} kcal consommées`;
     setNavState('today', true);
 
     const userName = appState.profile.name ? ` ${escapeHtml(appState.profile.name)}` : '';
     const confettiColors = ['#e53935', '#22c55e', '#f59e0b', '#38bdf8', '#ffffff'];
-    const confettiHtml = Array.from({ length: 18 }).map((_, i) => {
-      const left = 5 + (i * 5.2) % 90;
+    const confettiHtml = Array.from({ length: weekComplete ? 24 : 18 }).map((_, i) => {
+      const left = 5 + (i * 4.3) % 90;
       const delay = ((i % 6) * 0.14).toFixed(2);
       return `<span class="confetti-piece" style="left:${left}%; animation-delay:${delay}s; background:${confettiColors[i % confettiColors.length]};"></span>`;
     }).join('');
 
+    const headlineText = weekComplete
+      ? `FÉLICITATIONS${userName.toUpperCase()} ! 🏆`
+      : cardioResult
+        ? `FÉLICITATIONS${userName.toUpperCase()} ! 🔥`
+        : `Félicitations${userName}, tu as fini ! 💪`;
+
+    const subMessage = weekComplete
+      ? 'Incroyable ! Tu as validé les 4 séances de la semaine. Repose-toi bien, tes muscles se construisent maintenant !'
+      : (cardioResult && session
+        ? 'Muscu + finisher cardio bouclés ! Ta courbe de force et tes calories ont été mises à jour.'
+        : cardioResult
+        ? 'Session cardio brûle-graisse validée avec brio !'
+        : 'Séance cochée dans ton planning et prochaines charges recalculées automatiquement.');
+
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
-        <section class="card confetti-stage stack-md" style="text-align:center; border-color:${cardioResult ? 'rgba(34,197,94,0.55)' : 'var(--border-strong)'};">
+        <section class="card confetti-stage stack-md" style="text-align:center; border-color:${weekComplete || cardioResult ? 'rgba(34,197,94,0.55)' : 'var(--border-strong)'};">
           ${confettiHtml}
           <div style="width:62px; height:62px; margin:0 auto; border-radius:18px; display:flex; align-items:center; justify-content:center; font-size:28px;" class="badge-success">
-            ${cardioResult ? '🏆' : '✓'}
+            ${weekComplete || cardioResult ? '🏆' : '🎉'}
           </div>
           <div>
-            <h2 class="h2">${cardioResult ? `ÉNORME BRAVO${userName.toUpperCase()} ! 🔥` : `Bravo${userName}, séance validée !`}</h2>
+            <h2 class="h2">${headlineText}</h2>
             <p class="text-xs muted" style="margin:6px 0 0;">
-              ${cardioResult && session
-                ? 'Muscu + finisher cardio bouclés ! Ta courbe de force et tes calories ont été mises à jour.'
-                : cardioResult
-                ? 'Session cardio brûle-graisse validée avec brio !'
-                : 'Séance cochée dans ton planning et prochaines charges recalculées automatiquement.'}
+              ${subMessage}
             </p>
           </div>
+
+          ${session ? `
+            <div class="coach-banner ${weekComplete ? 'badge-success' : 'badge-primary'}" style="text-align:center; font-weight:800;">
+              ${weekComplete
+                ? '🏆 SEMAINE 4/4 COMPLÈTE ! Objectif hebdomadaire explosé !'
+                : `🔥 Séance ${weekDoneCount}/${weekWorkouts.length} de la semaine validée — plus que ${weekWorkouts.length - weekDoneCount} pour le sans-faute !`}
+            </div>
+          ` : ''}
 
           <div class="subpanel" style="border-color:rgba(229,57,53,0.4); background:rgba(229,57,53,0.08);">
             <div class="eyebrow text-primary">Calories consommées (${appState.profile.weightKg} kg)</div>
