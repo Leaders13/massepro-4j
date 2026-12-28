@@ -1424,6 +1424,46 @@ body.in-session.has-mini-bar .mini-music-bar {
 }
 .promo-store-link:active { transform: scale(0.96); border-color: var(--primary); }
 
+/* v13 Dish Photos */
+.meal-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.meal-thumb-btn {
+  width: 82px;
+  height: 76px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: #14171d;
+  flex-shrink: 0;
+  padding: 0;
+  display: block;
+  transition: transform 120ms ease, border-color 140ms ease;
+}
+.meal-thumb-btn:active { transform: scale(0.96); border-color: var(--primary); }
+
+.meal-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.meal-hero-photo {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 220px;
+  object-fit: cover;
+  border-radius: 11px;
+  border: 1px solid var(--border-strong);
+  background: #14171d;
+  display: block;
+}
+
+
 
 
 

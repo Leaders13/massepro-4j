@@ -813,9 +813,10 @@ window.FORGE_MEALS = (() => {
     return +(qty * entry.rate).toFixed(2);
   }
 
-  // Enrichit automatiquement chaque repas : rayon Boucherie Halal + coût estimé + tag 'budget'
+  // Enrichit automatiquement chaque repas : photo WebP + rayon Boucherie Halal + coût estimé + tag 'budget'
   const BUDGET_CAPS = { breakfast: 1.95, lunch: 3.40, snack: 1.46, dinner: 3.65 };
   MEALS.forEach(meal => {
+    meal.img = `assets/meals/${meal.id}.webp`;
     let total = 0;
     meal.ingredients.forEach(ing => {
       if (HALAL_MEAT_NAMES.has(ing.name)) ing.aisle = 'halal_butcher';

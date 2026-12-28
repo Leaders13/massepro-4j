@@ -659,14 +659,20 @@ window.FORGE_NUTRITION = (() => {
           const isOpen = expandedMeals.has(expKey);
           return `
             <article class="card card-compact meal-card ${eaten ? 'is-eaten' : ''}">
-              <div class="row-between" style="align-items:flex-start; gap:8px;">
+              <div class="meal-card-top">
+                ${meal.img ? `
+                  <button type="button" class="meal-thumb-btn meal-recipe-btn" data-exp="${expKey}" aria-label="Voir la photo et la recette de ${escapeHtml(meal.name)}">
+                    <img src="${escapeHtml(meal.img)}" alt="${escapeHtml(meal.name)}" class="meal-thumb-img" loading="lazy" decoding="async" />
+                  </button>
+                ` : ''}
                 <div class="min-w-0" style="flex:1;">
-                  <div class="row-between" style="justify-content:flex-start; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
+                  <div class="row-between" style="gap:6px; align-items:center; margin-bottom:4px;">
                     <span class="badge" style="font-size:10px; padding:2px 7px;">${slot.icon} ${slot.label}</span>
-                    <span class="text-xs muted">⏱ ${meal.prepMin} min</span>
-                    <span class="text-xs muted tabular">· ~${formatEuro(meal.estCost)}</span>
+                    <button type="button" class="meal-check-btn ${eaten ? 'done' : ''}" data-slot="${slot.id}" title="${eaten ? 'Retirer du journal' : 'Marquer comme mangé'}">
+                      ${eaten ? '✓ Mangé' : '+ Mangé'}
+                    </button>
                   </div>
-                  <div class="text-sm" style="font-weight:800; line-height:1.3;">${escapeHtml(meal.name)}</div>
+                  <div class="text-sm" style="font-weight:800; line-height:1.28;">${escapeHtml(meal.name)}</div>
                   <div class="meal-macros-line tabular">
                     <span style="color:var(--fg); font-weight:800;">${meal.kcal} kcal</span>
                     <span>•</span>
@@ -674,15 +680,15 @@ window.FORGE_NUTRITION = (() => {
                     <span>G ${meal.c}g</span>
                     <span>L ${meal.f}g</span>
                   </div>
+                  <div class="text-xs muted tabular" style="font-size:11px; margin-top:2px;">
+                    ⏱ ${meal.prepMin} min · ~${formatEuro(meal.estCost)}/pers
+                  </div>
                 </div>
-                <button type="button" class="meal-check-btn ${eaten ? 'done' : ''}" data-slot="${slot.id}" title="${eaten ? 'Retirer du journal' : 'Marquer comme mangé'}">
-                  ${eaten ? '✓ Mangé' : '+ Mangé'}
-                </button>
               </div>
 
               <div class="row-between" style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border); gap:6px;">
                 <button type="button" class="btn-ghost meal-recipe-btn" data-exp="${expKey}" style="padding:6px 10px; font-size:11px; flex:1;">
-                  ${isOpen ? '▲ Masquer la recette' : '📖 Recette & ingrédients'}
+                  ${isOpen ? '▲ Masquer la recette' : '📖 Photo & recette'}
                 </button>
                 <button type="button" class="btn-ghost meal-swap-btn" data-slot="${slot.id}" style="padding:6px 10px; font-size:11px;">
                   🎲 Changer
@@ -691,6 +697,7 @@ window.FORGE_NUTRITION = (() => {
 
               ${isOpen ? `
                 <div class="subpanel stack-sm" style="margin-top:10px; padding:10px;">
+                  ${meal.img ? `<img src="${escapeHtml(meal.img)}" alt="${escapeHtml(meal.name)}" class="meal-hero-photo" loading="lazy" decoding="async" />` : ''}
                   <div class="eyebrow" style="font-size:10px;">Ingrédients (dosés pour 1 pers.)</div>
                   <ul class="meal-ing-list">
                     ${meal.ingredients.map(ing => `
