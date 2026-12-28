@@ -1,13 +1,13 @@
-const CACHE_NAME = 'massepro-4j-v7';
+const CACHE_NAME = 'forge-pwa-v8';
 const CORE_ASSETS = [
   './',
   './index.html',
   './styles.css',
   './data/program.js',
   './app.js',
-  './manifest.webmanifest',
-  './assets/icons/icon-192.png',
-  './assets/icons/icon-512.png'
+  './manifest.webmanifest?v=8',
+  './assets/icons/icon-192.png?v=8',
+  './assets/icons/icon-512.png?v=8'
 ];
 
 self.addEventListener('install', (event) => {

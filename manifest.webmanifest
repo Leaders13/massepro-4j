@@ -1,7 +1,7 @@
 {
-  "name": "MassePro 4J — Coach Musculation Pro",
-  "short_name": "MassePro 4J",
-  "description": "Programme musculation 4 jours avec démos 3D anatomiques, variantes matériel, calculateur pyramidal, cardio incliné 15% et suivi calories.",
+  "name": "FORGE — Coach Muscu & Cardio 3D",
+  "short_name": "FORGE",
+  "description": "Coach sportif mobile multi-objectifs (Perte de poids, Prise de masse, Remise en forme) avec 47 démos 3D anatomiques, programmes 3/4/5 jours, calculateur pyramidal, cardio incliné 15% et Abdos 5 min 3D.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -11,13 +11,13 @@
   "lang": "fr",
   "icons": [
     {
-      "src": "assets/icons/icon-192.png",
+      "src": "assets/icons/icon-192.png?v=8",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "assets/icons/icon-512.png",
+      "src": "assets/icons/icon-512.png?v=8",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"

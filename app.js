@@ -91,8 +91,8 @@
   async function shareApp(feedbackBtnEl) {
     const url = window.location.href.split('#')[0];
     const shareData = {
-      title: 'MassePro — Coach Musculation & Cardio 3D',
-      text: 'Teste cette appli gratuite de muscu & perte de poids (47 démos 3D, programmes 3/4/5 jours, calculateur pyramidal et chrono vocal) 💪🔥',
+      title: 'FORGE — Coach Muscu & Cardio 3D',
+      text: 'Teste FORGE, une appli gratuite de muscu & perte de poids (47 démos 3D, programmes 3/4/5 jours, calculateur pyramidal et chrono vocal) 💪🔥',
       url
     };
     const origText = feedbackBtnEl ? feedbackBtnEl.textContent : '';
@@ -1233,7 +1233,7 @@
     const streak = computeStreak();
     const wg = calcWeightGoalProgress();
 
-    headerTitleEl.textContent = 'MassePro';
+    headerTitleEl.textContent = 'FORGE';
     headerSubtitleEl.textContent = `${isRealToday ? 'Aujourd’hui · ' : ''}${dayObj.dayName} · ${doneCount}/${workouts.length} sem.`;
 
     const estTreadmillKcal = Math.round(calcCardioKcalPerMin('treadmill_incline', 15, 4.0) * 15);
@@ -3682,7 +3682,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `massepro-4j-sauvegarde-${todayIsoKey()}.json`;
+      a.download = `forge-sauvegarde-${todayIsoKey()}.json`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       const bm = document.getElementById('backup-msg');
