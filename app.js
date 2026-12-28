@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const { EXERCISES, CARDIO_FINISHERS, WEEK_PLAN, SCHEME_LABELS, REST_PRESETS } = window.MASSEPRO_DATA;
+  const { EXERCISES, CARDIO_FINISHERS, WEEK_PLAN, SCHEME_LABELS, REST_PRESETS, REST_PACES, ABS_CIRCUIT } = window.MASSEPRO_DATA;
 
   /* ============================================================
      1. PERSISTENT STATE (localStorage) + MIGRATIONS
@@ -30,10 +30,16 @@
     if (typeof st.soundEnabled !== 'boolean') st.soundEnabled = true;
     if (typeof st.voiceEnabled !== 'boolean') st.voiceEnabled = true;
     if (!st.demoViewMode) st.demoViewMode = 'animated';
+    if (!st.restPace || !REST_PACES[st.restPace]) st.restPace = 'balanced';
+    if (typeof st.expressMode !== 'boolean') st.expressMode = false;
     if (!st.profile) {
-      st.profile = { configured: false, name: '', sex: 'M', age: 30, heightCm: 178, weightKg: 82, targetWeightKg: 75, weighIns: [] };
+      st.profile = { configured: false, name: '', sex: 'M', age: 30, heightCm: 178, weightKg: 82, targetWeightKg: 75, startWeightKg: 82, weighIns: [] };
     }
     if (!Array.isArray(st.profile.weighIns)) st.profile.weighIns = [];
+    if (typeof st.profile.startWeightKg !== 'number' || st.profile.startWeightKg <= 0) {
+      const oldest = st.profile.weighIns.length ? st.profile.weighIns[st.profile.weighIns.length - 1].kg : st.profile.weightKg;
+      st.profile.startWeightKg = Math.max(Number(oldest) || 82, Number(st.profile.weightKg) || 82);
+    }
     if (!st.completedThisWeek) st.completedThisWeek = {};
     if (!st.exPrefs) st.exPrefs = {};
     if (!st.variantData) st.variantData = {};
@@ -111,8 +117,60 @@
       startWeight: typeof vSaved.startWeight === 'number' ? vSaved.startWeight : variant.defaultWeight,
       best1RM: vSaved.best1RM || 0,
       nextSuggestedStart: typeof vSaved.nextSuggestedStart === 'number' ? vSaved.nextSuggestedStart : null,
-      machineNote: vSaved.machineNote || ''
+      machineNote: vSaved.machineNote || '',
+      lastSetsSummary: vSaved.lastSetsSummary || '',
+      lastDate: vSaved.lastDate || '',
+      lastMaxWeight: typeof vSaved.lastMaxWeight === 'number' ? vSaved.lastMaxWeight : 0
     };
+  }
+
+  function getEffectiveSets(item) {
+    return appState.expressMode ? Math.min(3, item.sets) : item.sets;
+  }
+
+  function getEffectiveRestSec(plan, item, pref) {
+    if (appState.expressMode) return 60;
+    const pace = REST_PACES[appState.restPace] || REST_PACES.balanced;
+    if (pace.id === 'strength') return pref ? pref.restSec : item.restSec;
+    return plan.tag === 'Force' ? pace.forceSec : pace.volumeSec;
+  }
+
+  function getEffectiveDurationMin(plan) {
+    if (appState.expressMode) return 30;
+    const pace = REST_PACES[appState.restPace] || REST_PACES.balanced;
+    return Math.max(30, plan.durationMin + (pace.durationDelta || 0));
+  }
+
+  function getEffectiveRestLabel(plan) {
+    if (appState.expressMode) return '1 min ⚡';
+    const pace = REST_PACES[appState.restPace] || REST_PACES.balanced;
+    return plan.tag === 'Force' ? pace.forceLabel : pace.volumeLabel;
+  }
+
+  function calcAbsCircuitKcal(durationSec = 310) {
+    const w = Math.max(40, Number(appState.profile.weightKg) || 80);
+    const sexFactor = appState.profile.sex === 'F' ? 0.92 : 1.0;
+    return Math.round(((ABS_CIRCUIT.met * 3.5 * w) / 200) * (durationSec / 60) * sexFactor);
+  }
+
+  function calcWeightGoalProgress() {
+    const p = appState.profile;
+    const current = Math.max(35, Number(p.weightKg) || 80);
+    const target = Math.max(35, Number(p.targetWeightKg) || 75);
+    const oldestWeighIn = p.weighIns && p.weighIns.length ? Number(p.weighIns[p.weighIns.length - 1].kg) : current;
+    const start = Math.max(Number(p.startWeightKg) || current, oldestWeighIn, current);
+    const totalToLose = Math.max(0, +(start - target).toFixed(1));
+    const lost = Math.max(0, +(start - current).toFixed(1));
+    const remaining = Math.max(0, +(current - target).toFixed(1));
+    const pct = totalToLose > 0 ? Math.min(100, Math.max(0, Math.round((lost / totalToLose) * 100))) : (remaining === 0 ? 100 : 0);
+    const weeklyRateKg = 0.55; // Rythme sain perte de gras + muscu (~0.5-0.6 kg/semaine)
+    const weeksLeft = remaining > 0 ? Math.ceil(remaining / weeklyRateKg) : 0;
+    const etaDate = new Date();
+    etaDate.setDate(etaDate.getDate() + weeksLeft * 7);
+    const etaLabel = remaining > 0
+      ? etaDate.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })
+      : 'Objectif atteint ! 🏆';
+    return { start, current, target, totalToLose, lost, remaining, pct, weeksLeft, etaLabel };
   }
 
   function saveExPref(exId, patch) {
@@ -1037,7 +1095,7 @@
 
   document.querySelectorAll('.nav-btn').forEach(btn => {
     btn.addEventListener('click', () => {
-      if (currentView === 'workout' || currentView === 'cardio_active' || currentView === 'warmup') return;
+      if (currentView === 'workout' || currentView === 'cardio_active' || currentView === 'abs_active' || currentView === 'warmup') return;
       currentTab = btn.dataset.tab;
       if (currentTab === 'today') renderTodayView();
       else if (currentTab === 'catalog') renderCatalogView();
@@ -1049,6 +1107,8 @@
   /* ============================================================
      8. VIEW 1: AUTO-DAY HOME VIEW + DAILY FAT-LOSS TRACKER
      ============================================================ */
+  let restPaceDrawerOpen = false;
+
   function renderTodayView() {
     clearPlayers();
     releaseWakeLock();
@@ -1065,11 +1125,13 @@
     const daily = getTodayDailyLog();
     const waterPct = Math.min(100, Math.round((daily.waterMl / 2500) * 100));
     const streak = computeStreak();
+    const wg = calcWeightGoalProgress();
 
     headerTitleEl.textContent = 'MassePro 4J';
     headerSubtitleEl.textContent = `${isRealToday ? 'Aujourd’hui · ' : ''}${dayObj.dayName} · ${doneCount}/4 sem.`;
 
     const estTreadmillKcal = Math.round(calcCardioKcalPerMin('treadmill_incline', 15, 4.0) * 15);
+    const estAbsKcal = calcAbsCircuitKcal();
 
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
@@ -1100,9 +1162,9 @@
 
         ${dayObj.type === 'workout'
           ? renderWorkoutDayBody(dayObj, isRealToday, estTreadmillKcal, greetingName)
-          : renderRestDayBody(dayObj, isRealToday, estTreadmillKcal)}
+          : renderRestDayBody(dayObj, isRealToday, estTreadmillKcal, estAbsKcal)}
 
-        <!-- Daily Fat-Loss Tracker: Hydration + 3 Habits + Streak -->
+        <!-- Daily Fat-Loss Tracker: Weight Goal Gauge + Hydration + 3 Habits + Streak -->
         <section class="card card-compact stack-sm">
           <div class="row-between">
             <div>
@@ -1110,6 +1172,22 @@
             </div>
             <span class="badge ${streak.currentStreak > 0 ? 'badge-success' : ''}">🔥 ${streak.currentStreak} j d’affilée</span>
           </div>
+
+          <button id="btn-today-weight-goal" type="button" class="subpanel stack-sm" style="gap:6px; width:100%; text-align:left; cursor:pointer;">
+            <div class="row-between text-xs">
+              <span style="font-weight:800;">🎯 Objectif poids (${wg.current} → ${wg.target} kg)</span>
+              <span class="tabular ${wg.remaining === 0 ? 'text-success' : 'text-primary'}" style="font-weight:800;">
+                ${wg.remaining > 0 ? `−${wg.remaining} kg · ${wg.pct}%` : 'Atteint 🏆'}
+              </span>
+            </div>
+            <div class="weight-gauge-track">
+              <div class="weight-gauge-fill" style="width:${Math.max(wg.pct, wg.remaining > 0 ? 6 : 100)}%"></div>
+            </div>
+            <div class="row-between text-xs muted">
+              <span>${wg.lost > 0 ? `Déjà −${wg.lost} kg perdus` : `Départ ${wg.start} kg`}</span>
+              <span>${wg.remaining > 0 ? `Cap estimé : ${wg.etaLabel}` : 'Bravo champion !'}</span>
+            </div>
+          </button>
 
           <div class="subpanel stack-sm" style="gap:6px;">
             <div class="row-between text-xs">
@@ -1143,15 +1221,52 @@
     const profBanner = document.getElementById('btn-go-profile-banner');
     if (profBanner) profBanner.addEventListener('click', renderProfileView);
 
+    const wgBtn = document.getElementById('btn-today-weight-goal');
+    if (wgBtn) wgBtn.addEventListener('click', renderProfileView);
+
     document.querySelectorAll('.day-pill').forEach(btn => {
       btn.addEventListener('click', () => { selectedDayIndex = Number(btn.dataset.day); renderTodayView(); });
     });
+
+    const toggleRestBtn = document.getElementById('btn-toggle-rest-pace');
+    if (toggleRestBtn) {
+      toggleRestBtn.addEventListener('click', () => {
+        restPaceDrawerOpen = !restPaceDrawerOpen;
+        renderTodayView();
+      });
+    }
+
+    document.querySelectorAll('.pace-option-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const paceId = btn.dataset.pace;
+        if (REST_PACES[paceId]) {
+          appState.restPace = paceId;
+          if (appState.expressMode && paceId === 'strength') appState.expressMode = false;
+          saveState();
+          soundSetDone();
+          renderTodayView();
+        }
+      });
+    });
+
+    const expressBtn = document.getElementById('btn-toggle-express');
+    if (expressBtn) {
+      expressBtn.addEventListener('click', () => {
+        appState.expressMode = !appState.expressMode;
+        saveState();
+        soundSetDone();
+        renderTodayView();
+      });
+    }
 
     const startBtn = document.getElementById('btn-start-day-workout');
     if (startBtn) startBtn.addEventListener('click', () => openWarmupView(dayObj.id));
 
     const restCardioBtn = document.getElementById('btn-start-rest-cardio');
     if (restCardioBtn) restCardioBtn.addEventListener('click', () => startStandaloneCardio('treadmill_incline'));
+
+    const restAbsBtn = document.getElementById('btn-start-rest-abs');
+    if (restAbsBtn) restAbsBtn.addEventListener('click', () => startAbsCircuit(true));
 
     document.querySelectorAll('.today-demo-btn').forEach(btn => {
       btn.addEventListener('click', () => openDemoModal(btn.dataset.exId, btn.dataset.varId));
@@ -1184,22 +1299,32 @@
 
   function renderWorkoutDayBody(dayObj, isRealToday, estTreadmillKcal, greetingName) {
     const isDone = Boolean(appState.completedThisWeek[dayObj.id]);
-    const totalSets = dayObj.exercises.reduce((s, e) => s + e.sets, 0);
-    const estStrengthKcal = calcStrengthKcal(dayObj.durationMin * 60, dayObj.metStrength, totalSets);
+    const effDuration = getEffectiveDurationMin(dayObj);
+    const effRestLabel = getEffectiveRestLabel(dayObj);
+    const totalSets = dayObj.exercises.reduce((s, e) => s + getEffectiveSets(e), 0);
+    const estStrengthKcal = calcStrengthKcal(effDuration * 60, dayObj.metStrength, totalSets);
+    const curPace = REST_PACES[appState.restPace] || REST_PACES.balanced;
 
     return `
       <section class="card stack-md">
-        <div class="row-between">
-          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <div class="row-between" style="gap:6px;">
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
             <span class="badge badge-primary">${isRealToday ? `Aujourd’hui${escapeHtml(greetingName)}` : dayObj.dayName}</span>
-            <span class="badge">${dayObj.tag} · ~${dayObj.durationMin} min</span>
+            <span class="badge">${dayObj.tag} · ~${effDuration} min</span>
+            ${isDone ? '<span class="badge badge-success">Validée ✓</span>' : ''}
           </div>
-          ${isDone ? '<span class="badge badge-success">Validée ✓</span>' : ''}
+          <button id="btn-toggle-express" type="button" class="express-toggle-btn ${appState.expressMode ? 'active' : ''}" title="Mode Express 30 min (3 séries · 1 min repos)">
+            <span>⚡</span>
+            <span>${appState.expressMode ? 'Express 30m' : 'Express'}</span>
+          </button>
         </div>
 
         <div>
           <h2 class="h2">${dayObj.dayName} — ${dayObj.title}</h2>
-          <p class="text-xs muted" style="margin:5px 0 0;">${dayObj.focus} · ${dayObj.exercises.length} exercices · ${totalSets} séries</p>
+          <p class="text-xs muted" style="margin:5px 0 0;">
+            ${dayObj.focus} · ${dayObj.exercises.length} exercices · ${totalSets} séries
+            ${appState.expressMode ? ' · <strong class="text-warning">Mode Express actif</strong>' : ''}
+          </p>
         </div>
 
         <div class="coach-banner badge-primary" style="font-size:12px;">
@@ -1215,15 +1340,36 @@
             <div class="text-xs muted">Bonus tapis</div>
             <div class="tabular text-primary" style="font-weight:900; font-size:15px; margin-top:2px;">+${estTreadmillKcal} kcal</div>
           </div>
-          <div class="subpanel" style="padding:9px 10px;">
-            <div class="text-xs muted">Repos</div>
-            <div class="tabular" style="font-weight:900; font-size:15px; margin-top:2px;">${dayObj.restLabel}</div>
-          </div>
+          <button id="btn-toggle-rest-pace" type="button" class="subpanel rest-tile-btn ${restPaceDrawerOpen ? 'open' : ''}" style="padding:9px 10px;">
+            <div class="row-between" style="gap:4px;">
+              <span class="text-xs muted">Repos</span>
+              <span class="text-xs text-primary" style="font-weight:900;">✎</span>
+            </div>
+            <div class="tabular" style="font-weight:900; font-size:15px; margin-top:2px;">${effRestLabel}</div>
+          </button>
         </div>
+
+        ${restPaceDrawerOpen ? `
+          <div class="pace-drawer stack-sm">
+            <div class="row-between">
+              <span class="text-xs" style="font-weight:800;">Rythme de repos entre séries</span>
+              <span class="text-xs muted">${curPace.label}</span>
+            </div>
+            <div class="grid-3">
+              ${Object.values(REST_PACES).map(p => `
+                <button type="button" data-pace="${p.id}" class="pace-option-btn ${appState.restPace === p.id ? 'active' : ''}">
+                  <div class="text-xs" style="font-weight:800;">${p.label}</div>
+                  <div class="text-xs muted tabular" style="font-size:11px; margin-top:2px;">${dayObj.tag === 'Force' ? p.forceLabel : p.volumeLabel}</div>
+                </button>
+              `).join('')}
+            </div>
+            <div class="text-xs muted">${curPace.desc}</div>
+          </div>
+        ` : ''}
 
         <button id="btn-start-day-workout" type="button" class="btn btn-primary">
           <span>▶</span>
-          <span>${isDone ? 'Refaire cette séance guidée' : 'Démarrer la séance du jour'}</span>
+          <span>${isDone ? 'Refaire cette séance guidée' : (appState.expressMode ? 'Démarrer en Mode Express (30 min)' : 'Démarrer la séance du jour')}</span>
         </button>
       </section>
 
@@ -1235,8 +1381,9 @@
 
         ${dayObj.exercises.map((item, idx) => {
           const ex = EXERCISES[item.exerciseId];
+          const effSets = getEffectiveSets(item);
           const pref = getExPref(item.exerciseId, item.restSec);
-          const sets = buildSmartSets(item.exerciseId, pref.variantId, pref.startWeight, item.sets, item.reps, pref.mode);
+          const sets = buildSmartSets(item.exerciseId, pref.variantId, pref.nextSuggestedStart ?? pref.startWeight, effSets, item.reps, pref.mode);
           const seqStr = sets.map(s => `${s.weight}kg`).join(' → ');
           return `
             <div class="card card-compact stack-sm">
@@ -1248,11 +1395,17 @@
                   <div class="text-sm truncate" style="font-weight:800;">${idx + 1}. ${ex.name}</div>
                   <div class="text-xs muted truncate">${pref.variant.machine}</div>
                   <div class="text-xs text-primary tabular" style="font-weight:700; margin-top:3px;">
-                    ${SCHEME_LABELS[pref.mode].short} · ${item.sets} × ${item.reps} · ${pref.variant.unitLabel}
+                    ${SCHEME_LABELS[pref.mode].short} · ${effSets} × ${item.reps} · ${pref.variant.unitLabel}
                   </div>
                 </div>
                 <button type="button" class="today-demo-btn btn-ghost" data-ex-id="${ex.id}" data-var-id="${pref.variantId}" style="flex-shrink:0;">3D</button>
               </div>
+
+              ${pref.lastSetsSummary ? `
+                <div class="text-xs muted truncate" style="padding:4px 8px; border-radius:8px; background:rgba(56,189,248,0.08); border:1px solid rgba(56,189,248,0.22);">
+                  🕒 <strong style="color:#7dd3fc;">Dernière fois${pref.lastDate ? ` (${pref.lastDate})` : ''} :</strong> ${escapeHtml(pref.lastSetsSummary)}
+                </div>
+              ` : ''}
 
               ${pref.machineNote ? `
                 <div class="text-xs muted" style="padding:4px 8px; border-radius:8px; background:var(--bg); border:1px solid var(--border);">
@@ -1278,8 +1431,9 @@
     `;
   }
 
-  function renderRestDayBody(dayObj, isRealToday, estTreadmillKcal) {
+  function renderRestDayBody(dayObj, isRealToday, estTreadmillKcal, estAbsKcal) {
     const tm = CARDIO_FINISHERS.treadmill_incline;
+    const absFirst = ABS_CIRCUIT.exercises[0];
     return `
       <section class="card stack-md">
         <div class="row-between">
@@ -1315,6 +1469,26 @@
         </div>
         <button id="btn-start-rest-cardio" type="button" class="btn btn-primary">
           Lancer le cardio Tapis 15 % (15 min)
+        </button>
+      </section>
+
+      <section class="card stack-md" style="border-color:rgba(34,197,94,0.35);">
+        <div class="row-between">
+          <div>
+            <span class="eyebrow text-success">Circuit Guidé 3D Animé 💪</span>
+            <h3 class="h3" style="margin-top:4px;">Abdos Express · 5 min</h3>
+          </div>
+          <span class="badge badge-success tabular">+${estAbsKcal} kcal</span>
+        </div>
+        <div style="display:flex; gap:12px; align-items:center;">
+          <img src="${absFirst.img}" alt="Abdos Express 5 min" class="exo-thumb" style="width:92px; height:58px;" />
+          <div class="min-w-0">
+            <div class="text-sm" style="font-weight:800;">4 exercices · 2 tours · 30 s / 10 s</div>
+            <div class="text-xs muted">Planche, Crunch vélo, Relevés de jambes & Mountain Climbers avec animations 3D et voix coach.</div>
+          </div>
+        </div>
+        <button id="btn-start-rest-abs" type="button" class="btn btn-success">
+          ▶ Lancer Abdos Express (5 min animé)
         </button>
       </section>
     `;
@@ -1460,14 +1634,16 @@
       logs: plan.exercises.map(item => {
         const pref = getExPref(item.exerciseId, item.restSec);
         const startW = pref.nextSuggestedStart ?? pref.startWeight;
+        const effSets = getEffectiveSets(item);
+        const effRest = getEffectiveRestSec(plan, item, pref);
         return {
           exerciseId: item.exerciseId,
           variantId: pref.variantId,
           baseRepsLabel: item.reps,
           mode: pref.mode,
           startWeight: startW,
-          restSec: pref.restSec,
-          sets: buildSmartSets(item.exerciseId, pref.variantId, startW, item.sets, item.reps, pref.mode)
+          restSec: effRest,
+          sets: buildSmartSets(item.exerciseId, pref.variantId, startW, effSets, item.reps, pref.mode)
         };
       })
     };
@@ -1690,6 +1866,20 @@
               ${allSetsDoneInExo ? 'Toutes validées ✓' : `Série ${activeSetIdx + 1} / ${curLog.sets.length}`}
             </span>
           </div>
+
+          ${curPref.lastSetsSummary ? (() => {
+            const todayMax = Math.max(...curLog.sets.map(s => s.weight));
+            const diffMax = +(todayMax - (curPref.lastMaxWeight || 0)).toFixed(1);
+            return `
+              <div class="last-session-pill">
+                <div class="min-w-0 truncate">
+                  <span style="color:#7dd3fc; font-weight:800;">🕒 Dernière fois${curPref.lastDate ? ` (${curPref.lastDate})` : ''} :</span>
+                  <span class="tabular" style="font-weight:700; color:var(--fg);"> ${escapeHtml(curPref.lastSetsSummary)}</span>
+                </div>
+                ${diffMax > 0 ? `<span class="badge badge-success tabular" style="padding:2px 7px;">🎯 +${diffMax} kg</span>` : ''}
+              </div>
+            `;
+          })() : ''}
 
           <div class="stack-sm" style="gap:6px;">
             ${curLog.sets.map((s, idx) => {
@@ -2117,9 +2307,11 @@
 
   function renderFinisherGate() {
     clearPlayers();
-    const cf = CARDIO_FINISHERS[finisherSelection.cardioId];
-    const kcalPerMin = calcCardioKcalPerMin(cf.id, finisherSelection.incline, finisherSelection.speedKmh);
-    const estBonusKcal = Math.round(kcalPerMin * finisherSelection.durationMin);
+    const isAbs = finisherSelection.cardioId === 'abs_express_5min';
+    const cf = isAbs ? null : CARDIO_FINISHERS[finisherSelection.cardioId];
+    const absFirst = ABS_CIRCUIT.exercises[0];
+    const kcalPerMin = isAbs ? 0 : calcCardioKcalPerMin(cf.id, finisherSelection.incline, finisherSelection.speedKmh);
+    const estBonusKcal = isAbs ? calcAbsCircuitKcal() : Math.round(kcalPerMin * finisherSelection.durationMin);
 
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
@@ -2130,15 +2322,40 @@
           </div>
           <div>
             <h2 class="h2">Encore un peu de force ? 🔥</h2>
-            <p class="text-sm muted" style="margin:6px 0 0;">C’est le meilleur moment pour puiser dans les graisses : tes réserves de glycogène sont déjà entamées.</p>
+            <p class="text-sm muted" style="margin:6px 0 0;">
+              ${isAbs
+                ? '5 minutes d’abdos guidés avec animations 3D et chrono vocal : parfait pour sculpter la sangle abdominale.'
+                : 'C’est le meilleur moment pour puiser dans les graisses : tes réserves de glycogène sont déjà entamées.'}
+            </p>
           </div>
           <div class="chip-row no-scrollbar">
             ${Object.values(CARDIO_FINISHERS).map(c => `
-              <button type="button" data-cid="${c.id}" class="finisher-pick chip ${c.id === cf.id ? 'active' : ''}">${c.shortName}</button>
+              <button type="button" data-cid="${c.id}" class="finisher-pick chip ${c.id === finisherSelection.cardioId ? 'active' : ''}">${c.shortName}</button>
             `).join('')}
+            <button type="button" data-cid="abs_express_5min" class="finisher-pick chip ${isAbs ? 'active' : ''}">💪 Abdos 5 min</button>
           </div>
           <div id="finisher-demo-slot"></div>
-          ${cf.id === 'treadmill_incline' ? `
+          ${isAbs ? `
+            <div class="grid-3">
+              <div class="subpanel" style="padding:8px; text-align:center;">
+                <div class="text-xs muted">Format</div>
+                <div class="tabular" style="font-weight:900; font-size:13px; margin-top:3px;">30 s / 10 s</div>
+              </div>
+              <div class="subpanel" style="padding:8px; text-align:center;">
+                <div class="text-xs muted">Circuit</div>
+                <div class="tabular" style="font-weight:900; font-size:13px; margin-top:3px;">4 exos × 2</div>
+              </div>
+              <div class="subpanel" style="padding:8px; text-align:center;">
+                <div class="text-xs muted">Durée</div>
+                <div class="tabular text-success" style="font-weight:900; font-size:13px; margin-top:3px;">~5 min</div>
+              </div>
+            </div>
+            <div class="subpanel stack-sm">
+              ${ABS_CIRCUIT.exercises.map((ae, i) => `
+                <div class="text-xs muted" style="display:flex; gap:6px;"><span class="text-primary" style="font-weight:900;">${i + 1}.</span><span><strong style="color:var(--fg);">${ae.name}</strong> · ${ae.primaryMuscles[0]}</span></div>
+              `).join('')}
+            </div>
+          ` : cf.id === 'treadmill_incline' ? `
             <div class="grid-3">
               <div class="subpanel" style="padding:8px;">
                 <div class="text-xs muted">Inclinaison</div>
@@ -2165,6 +2382,9 @@
                 </div>
               </div>
             </div>
+            <div class="subpanel stack-sm">
+              ${cf.tips.map(t => `<div class="text-xs muted" style="display:flex; gap:6px;"><span class="text-primary">•</span><span>${t}</span></div>`).join('')}
+            </div>
           ` : `
             <div class="subpanel row-between">
               <span class="text-xs muted" style="font-weight:700;">Durée cardio</span>
@@ -2174,14 +2394,14 @@
                 <button id="fin-dur-p" type="button" class="stepper-btn">+</button>
               </div>
             </div>
+            <div class="subpanel stack-sm">
+              ${cf.tips.map(t => `<div class="text-xs muted" style="display:flex; gap:6px;"><span class="text-primary">•</span><span>${t}</span></div>`).join('')}
+            </div>
           `}
-          <div class="subpanel stack-sm">
-            ${cf.tips.map(t => `<div class="text-xs muted" style="display:flex; gap:6px;"><span class="text-primary">•</span><span>${t}</span></div>`).join('')}
-          </div>
           <div class="stack-sm">
             <button id="btn-finisher-yes" type="button" class="btn btn-primary">
-              <span>🔥</span>
-              <span>OUI, let’s go ! (${finisherSelection.durationMin} min · +${estBonusKcal} kcal)</span>
+              <span>${isAbs ? '💪' : '🔥'}</span>
+              <span>${isAbs ? `OUI, lancer Abdos Express ! (5 min · +${estBonusKcal} kcal)` : `OUI, let’s go ! (${finisherSelection.durationMin} min · +${estBonusKcal} kcal)`}</span>
             </button>
             <button id="btn-finisher-no" type="button" class="btn btn-secondary">
               Non, j’ai tout donné (Terminer la séance)
@@ -2191,7 +2411,15 @@
       </div>
     `;
 
-    mountStudioDemo(document.getElementById('finisher-demo-slot'), {
+    mountStudioDemo(document.getElementById('finisher-demo-slot'), isAbs ? {
+      img: absFirst.img,
+      machine: 'Circuit Abdos Express · 4 exercices animés 3D',
+      primaryMuscles: absFirst.primaryMuscles,
+      secondaryMuscles: absFirst.secondaryMuscles,
+      phases: absFirst.phases,
+      tempo: null,
+      alt: absFirst.name
+    } : {
       img: cf.img,
       machine: cf.id === 'treadmill_incline' ? `Tapis incliné ${finisherSelection.incline} % · ${finisherSelection.speedKmh.toFixed(1)} km/h` : cf.machine,
       primaryMuscles: cf.primaryMuscles,
@@ -2209,9 +2437,15 @@
       document.getElementById('fin-spd-m').addEventListener('click', () => { finisherSelection.speedKmh = Math.max(2.0, +(finisherSelection.speedKmh - 0.5).toFixed(1)); renderFinisherGate(); });
       document.getElementById('fin-spd-p').addEventListener('click', () => { finisherSelection.speedKmh = Math.min(8.0, +(finisherSelection.speedKmh + 0.5).toFixed(1)); renderFinisherGate(); });
     }
-    document.getElementById('fin-dur-m').addEventListener('click', () => { finisherSelection.durationMin = Math.max(5, finisherSelection.durationMin - 5); renderFinisherGate(); });
-    document.getElementById('fin-dur-p').addEventListener('click', () => { finisherSelection.durationMin = Math.min(45, finisherSelection.durationMin + 5); renderFinisherGate(); });
-    document.getElementById('btn-finisher-yes').addEventListener('click', () => startCardioSession(false));
+    const durM = document.getElementById('fin-dur-m');
+    if (durM) {
+      durM.addEventListener('click', () => { finisherSelection.durationMin = Math.max(5, finisherSelection.durationMin - 5); renderFinisherGate(); });
+      document.getElementById('fin-dur-p').addEventListener('click', () => { finisherSelection.durationMin = Math.min(45, finisherSelection.durationMin + 5); renderFinisherGate(); });
+    }
+    document.getElementById('btn-finisher-yes').addEventListener('click', () => {
+      if (isAbs) startAbsCircuit(false);
+      else startCardioSession(false);
+    });
     document.getElementById('btn-finisher-no').addEventListener('click', () => finishAllAndShowSummary(null));
   }
 
@@ -2226,6 +2460,7 @@
   function startCardioSession(standalone = false) {
     clearPlayers();
     if (activeCardio?.intervalId) clearInterval(activeCardio.intervalId);
+    if (activeAbs?.intervalId) { clearInterval(activeAbs.intervalId); activeAbs = null; }
 
     const cf = CARDIO_FINISHERS[finisherSelection.cardioId];
     const totalSec = finisherSelection.durationMin * 60;
@@ -2357,6 +2592,207 @@
   }
 
   /* ============================================================
+     12B. ABDOS EXPRESS 5 MIN GUIDED 3D ANIMATED CIRCUIT
+     ============================================================ */
+  let activeAbs = null;
+
+  function startAbsCircuit(standalone = false) {
+    clearPlayers();
+    if (activeCardio?.intervalId) { clearInterval(activeCardio.intervalId); activeCardio = null; }
+    if (activeAbs?.intervalId) clearInterval(activeAbs.intervalId);
+    if (standalone) activeWorkout = null;
+
+    ensureAudio();
+    requestWakeLock();
+
+    const queue = [];
+    for (let r = 1; r <= ABS_CIRCUIT.rounds; r++) {
+      ABS_CIRCUIT.exercises.forEach(exo => queue.push({ round: r, exo }));
+    }
+
+    activeAbs = {
+      standalone,
+      queue,
+      stepIdx: 0,
+      phase: 'work', // 'work' | 'rest'
+      phaseTotalSec: ABS_CIRCUIT.workSec,
+      remainingSec: ABS_CIRCUIT.workSec,
+      elapsedSec: 0,
+      paused: false,
+      tenSecCueDone: false,
+      intervalId: null
+    };
+
+    currentView = 'abs_active';
+    setNavState('today', false);
+    headerTitleEl.textContent = 'Abdos Express 5 min';
+    headerSubtitleEl.textContent = `Tour 1/${ABS_CIRCUIT.rounds} · 3D Animé`;
+
+    soundSetDone();
+    speakFr(`C'est parti pour Abdos Express ! Premier exercice : 30 secondes de ${queue[0].exo.name} !`);
+    renderAbsCircuitView();
+
+    activeAbs.intervalId = setInterval(() => {
+      if (!activeAbs || activeAbs.paused) return;
+      activeAbs.elapsedSec += 1;
+      activeAbs.remainingSec = Math.max(0, activeAbs.remainingSec - 1);
+
+      if (activeAbs.phase === 'work' && !activeAbs.tenSecCueDone && activeAbs.remainingSec === 10) {
+        activeAbs.tenSecCueDone = true;
+        speakFr('Plus que 10 secondes, serre fort les abdos !');
+      }
+      if (activeAbs.remainingSec > 0 && activeAbs.remainingSec <= 3) soundCountdownTick();
+      updateAbsLiveDom();
+      if (activeAbs.remainingSec <= 0) advanceAbsPhase();
+    }, 1000);
+  }
+
+  function advanceAbsPhase() {
+    if (!activeAbs) return;
+    if (activeAbs.phase === 'work') {
+      if (activeAbs.stepIdx >= activeAbs.queue.length - 1) {
+        completeAbsCircuit();
+        return;
+      }
+      activeAbs.phase = 'rest';
+      activeAbs.phaseTotalSec = ABS_CIRCUIT.restSec;
+      activeAbs.remainingSec = ABS_CIRCUIT.restSec;
+      activeAbs.tenSecCueDone = false;
+      soundExerciseDone();
+      const nextItem = activeAbs.queue[activeAbs.stepIdx + 1];
+      speakFr(`Repos 10 secondes ! Prochain exercice : ${nextItem.exo.name}.`);
+      renderAbsCircuitView();
+    } else {
+      activeAbs.stepIdx += 1;
+      activeAbs.phase = 'work';
+      activeAbs.phaseTotalSec = ABS_CIRCUIT.workSec;
+      activeAbs.remainingSec = ABS_CIRCUIT.workSec;
+      activeAbs.tenSecCueDone = false;
+      const curItem = activeAbs.queue[activeAbs.stepIdx];
+      headerSubtitleEl.textContent = `Tour ${curItem.round}/${ABS_CIRCUIT.rounds} · Bloc ${activeAbs.stepIdx + 1}/${activeAbs.queue.length}`;
+      soundRestFinished();
+      if (activeAbs.stepIdx === ABS_CIRCUIT.exercises.length) {
+        speakFr(`Deuxième et dernier tour ! 30 secondes de ${curItem.exo.name}, donne tout !`);
+      } else {
+        speakFr(`C'est parti ! 30 secondes de ${curItem.exo.name} !`);
+      }
+      renderAbsCircuitView();
+    }
+  }
+
+  function renderAbsCircuitView() {
+    clearPlayers();
+    if (!activeAbs) return renderTodayView();
+    const a = activeAbs;
+    const isWork = a.phase === 'work';
+    const curItem = a.queue[a.stepIdx];
+    const nextItem = a.queue[a.stepIdx + 1] || null;
+    const displayExo = isWork ? curItem.exo : (nextItem ? nextItem.exo : curItem.exo);
+    const liveKcal = calcAbsCircuitKcal(a.elapsedSec);
+
+    mainEl.innerHTML = `
+      <div class="view-enter stack-md">
+        <div class="row-between">
+          <span class="badge ${isWork ? 'badge-primary' : 'badge-success'}">
+            ${isWork ? `🔥 EFFORT · Tour ${curItem.round}/${ABS_CIRCUIT.rounds}` : '💨 RÉCUP 10 s · Prépare la suite'}
+          </span>
+          <span class="text-xs muted tabular" style="font-weight:800;">Bloc ${a.stepIdx + 1}/${a.queue.length}</span>
+        </div>
+
+        <div class="abs-step-dots">
+          ${a.queue.map((_, idx) => `
+            <span class="abs-step-dot ${idx < a.stepIdx ? 'done' : idx === a.stepIdx ? 'active' : ''}"></span>
+          `).join('')}
+        </div>
+
+        <section class="card abs-stage-card ${isWork ? 'phase-work' : 'phase-rest'} stack-md" style="text-align:center;">
+          <div>
+            <div class="text-xs muted" style="font-weight:700;">
+              ${isWork ? 'Exercice en cours' : 'Prochain exercice dans quelques secondes'}
+            </div>
+            <h2 class="h2" style="margin-top:4px;">${displayExo.name}</h2>
+          </div>
+
+          <div class="ring-wrap" style="width:168px; height:168px;">
+            <svg class="ring-svg" viewBox="0 0 200 200">
+              <circle cx="100" cy="100" r="88" fill="none" stroke="var(--border)" stroke-width="11"></circle>
+              <circle id="abs-ring" cx="100" cy="100" r="88" fill="none" stroke="${isWork ? 'var(--primary)' : 'var(--success)'}" stroke-width="11" stroke-linecap="round" stroke-dasharray="552.92" stroke-dashoffset="0" class="ring-progress"></circle>
+            </svg>
+            <div class="ring-center">
+              <div id="abs-clock" class="ring-time tabular" style="font-size:44px;">${a.remainingSec}s</div>
+              <div id="abs-live-kcal" class="text-xs ${isWork ? 'text-primary' : 'text-success'} tabular" style="font-weight:800; margin-top:4px;">
+                ${isWork ? `🔥 ${liveKcal} kcal` : 'Respire & place-toi'}
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-3">
+            <button id="btn-abs-pause" type="button" class="btn btn-secondary" style="padding:10px 6px; font-size:12px;">${a.paused ? 'Reprendre' : 'Pause'}</button>
+            <button id="btn-abs-next" type="button" class="btn btn-secondary" style="padding:10px 6px; font-size:12px;">Suivant →</button>
+            <button id="btn-abs-finish" type="button" class="btn btn-success" style="padding:10px 6px; font-size:12px;">Valider ✓</button>
+          </div>
+        </section>
+
+        <div id="abs-active-demo"></div>
+
+        <section class="card card-compact stack-sm">
+          <span class="eyebrow">Repères techniques</span>
+          ${displayExo.tips.map(t => `<div class="text-xs muted" style="display:flex; gap:6px;"><span class="text-primary">•</span><span>${t}</span></div>`).join('')}
+        </section>
+      </div>
+    `;
+
+    mountStudioDemo(document.getElementById('abs-active-demo'), {
+      img: displayExo.img,
+      machine: displayExo.machine,
+      primaryMuscles: displayExo.primaryMuscles,
+      secondaryMuscles: displayExo.secondaryMuscles,
+      phases: displayExo.phases,
+      tempo: null,
+      alt: displayExo.name
+    });
+
+    document.getElementById('btn-abs-pause').addEventListener('click', (e) => {
+      if (!activeAbs) return;
+      activeAbs.paused = !activeAbs.paused;
+      e.currentTarget.textContent = activeAbs.paused ? 'Reprendre' : 'Pause';
+    });
+    document.getElementById('btn-abs-next').addEventListener('click', advanceAbsPhase);
+    document.getElementById('btn-abs-finish').addEventListener('click', completeAbsCircuit);
+    updateAbsLiveDom();
+  }
+
+  function updateAbsLiveDom() {
+    if (!activeAbs) return;
+    const a = activeAbs;
+    const clockEl = document.getElementById('abs-clock');
+    const kcalEl = document.getElementById('abs-live-kcal');
+    const ringEl = document.getElementById('abs-ring');
+    if (clockEl) clockEl.textContent = `${a.remainingSec}s`;
+    if (kcalEl && a.phase === 'work') kcalEl.textContent = `🔥 ${calcAbsCircuitKcal(a.elapsedSec)} kcal`;
+    if (ringEl) {
+      const ratio = a.phaseTotalSec > 0 ? a.remainingSec / a.phaseTotalSec : 0;
+      ringEl.style.strokeDashoffset = (RING_CIRCUMFERENCE * (1 - Math.max(0, Math.min(1, ratio)))).toFixed(2);
+    }
+  }
+
+  function completeAbsCircuit() {
+    if (!activeAbs) return;
+    clearInterval(activeAbs.intervalId);
+    const a = activeAbs;
+    const durSec = Math.max(60, a.elapsedSec);
+    const kcal = Math.max(15, calcAbsCircuitKcal(durSec));
+    const res = {
+      label: `Abdos Express (${Math.max(1, Math.round(durSec / 60))} min · 3D guidé)`,
+      durationSec: durSec,
+      kcal,
+      standalone: a.standalone
+    };
+    activeAbs = null;
+    finishAllAndShowSummary(res);
+  }
+
+  /* ============================================================
      13. CELEBRATION SUMMARY ("BRAVO ! 🔥") + 1RM HISTORY RECORDING
      ============================================================ */
   function finishAllAndShowSummary(cardioResult) {
@@ -2408,11 +2844,15 @@
 
         const shouldBump = allHit || anyEasy;
         const nextStart = shouldBump ? +(l.startWeight + variant.stepKg).toFixed(1) : l.startWeight;
+        const doneSets = l.sets.filter(s => s.done);
+        const lastSetsSummary = doneSets.length ? doneSets.map(s => `${s.weight}kg`).join(' → ') : '';
+        const lastMaxWeight = doneSets.length ? Math.max(...doneSets.map(s => s.weight)) : 0;
         saveExPref(l.exerciseId, { variantId: l.variantId, mode: l.mode, restSec: l.restSec });
         saveVariantData(l.exerciseId, l.variantId, {
           startWeight: l.startWeight,
           best1RM: Math.max(pref.best1RM, sessionBest1RM),
-          nextSuggestedStart: nextStart
+          nextSuggestedStart: nextStart,
+          ...(lastSetsSummary ? { lastSetsSummary, lastDate: shortDate, lastMaxWeight } : {})
         });
 
         nextForecasts.push({ name: `${ex.name} · ${variant.label}`, todayStart: l.startWeight, nextStart, bumped: shouldBump });
@@ -2553,7 +2993,7 @@
   }
 
   /* ============================================================
-     14. CATALOG VIEW (43 3D DEMOS)
+     14. CATALOG VIEW (47 3D DEMOS)
      ============================================================ */
   let catalogFilter = 'Tous';
 
@@ -2562,20 +3002,20 @@
     currentView = 'catalog';
     currentTab = 'catalog';
     headerTitleEl.textContent = 'Démos 3D & Variantes';
-    headerSubtitleEl.textContent = '43 visuels 3D anatomiques dédiés';
+    headerSubtitleEl.textContent = '47 visuels 3D anatomiques dédiés';
     setNavState('catalog', true);
 
     const allExos = Object.values(EXERCISES);
     const filtered = catalogFilter === 'Tous' ? allExos
-      : catalogFilter === 'Cardio' ? []
+      : (catalogFilter === 'Cardio' || catalogFilter === 'Abdos') ? []
       : allExos.filter(e => e.category.startsWith(catalogFilter));
 
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
         <div class="chip-row no-scrollbar">
-          ${['Tous', 'Haut', 'Bas', 'Cardio'].map(f => `
+          ${['Tous', 'Haut', 'Bas', 'Abdos', 'Cardio'].map(f => `
             <button type="button" data-filter="${f}" class="cat-filter-btn chip ${catalogFilter === f ? 'active' : ''}">
-              ${f === 'Tous' ? 'Tout (16+3)' : f === 'Haut' ? 'Haut du corps' : f === 'Bas' ? 'Bas du corps' : 'Cardio (3)'}
+              ${f === 'Tous' ? 'Tout (47)' : f === 'Haut' ? 'Haut du corps' : f === 'Bas' ? 'Bas du corps' : f === 'Abdos' ? 'Abdos (4)' : 'Cardio (3)'}
             </button>
           `).join('')}
         </div>
@@ -2601,6 +3041,25 @@
           </div>
         ` : ''}
 
+        ${(catalogFilter === 'Tous' || catalogFilter === 'Abdos') ? `
+          <div class="stack-sm">
+            <div class="row-between" style="padding:0 2px;">
+              <span class="eyebrow">Abdos Express 5 min (3D Animé)</span>
+              <button id="btn-cat-start-abs" type="button" class="text-xs text-success" style="font-weight:800;">▶ Lancer 5 min</button>
+            </div>
+            ${ABS_CIRCUIT.exercises.map(a => `
+              <button type="button" data-abs-demo="${a.id}" class="cat-abs-btn card card-compact" style="text-align:left; display:flex; align-items:center; gap:12px;">
+                <img src="${a.img}" alt="${a.name}" class="exo-thumb" style="width:82px; height:54px;" loading="lazy" />
+                <div class="min-w-0" style="flex:1;">
+                  <div class="text-sm truncate" style="font-weight:800;">${a.name}</div>
+                  <div class="text-xs muted truncate">${a.primaryMuscles.join(' · ')}</div>
+                  <div class="text-xs text-success" style="font-weight:700; margin-top:4px;">30 s effort / 10 s repos · Démo 3D</div>
+                </div>
+              </button>
+            `).join('')}
+          </div>
+        ` : ''}
+
         ${(catalogFilter === 'Tous' || catalogFilter === 'Cardio') ? `
           <div class="stack-sm">
             <span class="eyebrow" style="padding:0 2px;">Cardio Brûle-Graisse</span>
@@ -2621,7 +3080,10 @@
 
     document.querySelectorAll('.cat-filter-btn').forEach(btn => btn.addEventListener('click', () => { catalogFilter = btn.dataset.filter; renderCatalogView(); }));
     document.querySelectorAll('.cat-exo-btn').forEach(btn => btn.addEventListener('click', () => openDemoModal(btn.dataset.exId, btn.dataset.varId)));
+    document.querySelectorAll('.cat-abs-btn').forEach(btn => btn.addEventListener('click', () => openAbsDemoModal(btn.dataset.absDemo)));
     document.querySelectorAll('.cat-cardio-btn').forEach(btn => btn.addEventListener('click', () => openCardioDemoModal(btn.dataset.cardioDemo)));
+    const catAbsStart = document.getElementById('btn-cat-start-abs');
+    if (catAbsStart) catAbsStart.addEventListener('click', () => startAbsCircuit(true));
   }
 
   /* ============================================================
@@ -2775,11 +3237,51 @@
 
     const p = appState.profile;
     const m = calcProfileMetrics();
+    const wg = calcWeightGoalProgress();
     const diffKg = +(p.weightKg - p.targetWeightKg).toFixed(1);
     const estTreadmill15 = Math.round(calcCardioKcalPerMin('treadmill_incline', 15, 4.0) * 15);
 
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
+        <!-- Animated Weight-Loss Goal Gauge + Target Date Projection -->
+        <section class="card stack-sm" style="border-color:${wg.remaining === 0 ? 'rgba(34,197,94,0.5)' : 'rgba(229,57,53,0.4)'};">
+          <div class="row-between">
+            <span class="eyebrow ${wg.remaining === 0 ? 'text-success' : 'text-primary'}">🎯 Cap perte de poids</span>
+            <span class="badge ${wg.remaining === 0 ? 'badge-success' : 'badge-primary'} tabular">${wg.pct}% atteint</span>
+          </div>
+          <div class="row-between" style="align-items:baseline;">
+            <div>
+              <span class="tabular" style="font-size:26px; font-weight:900;">${wg.current} kg</span>
+              <span class="text-xs muted"> → objectif <strong style="color:var(--fg);">${wg.target} kg</strong></span>
+            </div>
+            <span class="text-xs ${wg.remaining === 0 ? 'text-success' : 'text-warning'}" style="font-weight:800;">
+              ${wg.remaining > 0 ? `Plus que −${wg.remaining} kg` : 'Objectif atteint 🏆'}
+            </span>
+          </div>
+          <div class="weight-gauge-track">
+            <div class="weight-gauge-fill" style="width:${Math.max(wg.pct, wg.remaining > 0 ? 6 : 100)}%"></div>
+          </div>
+          <div class="grid-3">
+            <div class="subpanel" style="padding:8px;">
+              <div class="text-xs muted">Déjà perdu</div>
+              <div class="tabular text-success" style="font-size:14px; font-weight:900; margin-top:2px;">−${wg.lost} kg</div>
+            </div>
+            <div class="subpanel" style="padding:8px;">
+              <div class="text-xs muted">Reste</div>
+              <div class="tabular" style="font-size:14px; font-weight:900; margin-top:2px;">${wg.remaining} kg</div>
+            </div>
+            <div class="subpanel" style="padding:8px;">
+              <div class="text-xs muted">Date estimée</div>
+              <div class="tabular text-primary" style="font-size:12px; font-weight:900; margin-top:3px;">${wg.etaLabel}</div>
+            </div>
+          </div>
+          <div class="text-xs muted">
+            ${wg.remaining > 0
+              ? `Projection basée sur un rythme sain de ~0,55 kg/sem (~${wg.weeksLeft} sem.) tout en préservant ta masse musculaire.`
+              : 'Bravo ! Tu as atteint ton poids cible — tu peux fixer un nouvel objectif ci-dessous.'}
+          </div>
+        </section>
+
         <!-- Metabolic Summary -->
         <section class="card stack-sm">
           <div class="row-between">
@@ -2879,9 +3381,13 @@
     `;
 
     document.getElementById('btn-save-profile').addEventListener('click', () => {
+      const newW = Math.max(35, Number(document.getElementById('prof-weight').value) || 80);
       appState.profile.name = document.getElementById('prof-name').value.trim();
       appState.profile.sex = document.getElementById('prof-sex').value;
-      appState.profile.weightKg = Math.max(35, Number(document.getElementById('prof-weight').value) || 80);
+      if (!appState.profile.configured || !appState.profile.startWeightKg || newW > appState.profile.startWeightKg) {
+        appState.profile.startWeightKg = newW;
+      }
+      appState.profile.weightKg = newW;
       appState.profile.targetWeightKg = Math.max(35, Number(document.getElementById('prof-target').value) || 75);
       appState.profile.heightCm = Math.max(120, Number(document.getElementById('prof-height').value) || 175);
       appState.profile.age = Math.max(14, Number(document.getElementById('prof-age').value) || 30);
@@ -2894,6 +3400,9 @@
 
     document.getElementById('btn-log-weight').addEventListener('click', () => {
       const w = Math.max(35, Number(document.getElementById('prof-weight').value) || appState.profile.weightKg);
+      if (!appState.profile.startWeightKg || w > appState.profile.startWeightKg) {
+        appState.profile.startWeightKg = w;
+      }
       appState.profile.weightKg = w;
       appState.profile.configured = true;
       appState.profile.weighIns.unshift({
@@ -3018,6 +3527,28 @@
     });
 
     document.getElementById('btn-modal-start-cardio').addEventListener('click', () => { closeDemoModal(); startStandaloneCardio(c.id); });
+  }
+
+  function openAbsDemoModal(absExoId) {
+    const a = ABS_CIRCUIT.exercises.find(x => x.id === absExoId);
+    if (!a) return;
+    modalExoNameEl.textContent = a.name;
+    modalExoMachineEl.textContent = a.machine;
+    modalExoBodyEl.innerHTML = `
+      <div id="modal-demo-slot"></div>
+      <div class="subpanel stack-sm">
+        <div class="eyebrow">Repères techniques · Abdos Express</div>
+        ${a.tips.map(t => `<div class="text-xs" style="display:flex; gap:6px;"><span class="text-primary">•</span><span>${t}</span></div>`).join('')}
+      </div>
+      <button id="btn-modal-start-abs" type="button" class="btn btn-success">▶ Lancer le circuit Abdos Express (5 min)</button>
+    `;
+    demoModalEl.classList.remove('hidden');
+
+    mountStudioDemo(document.getElementById('modal-demo-slot'), {
+      img: a.img, machine: a.machine, primaryMuscles: a.primaryMuscles, secondaryMuscles: a.secondaryMuscles, phases: a.phases, tempo: null, alt: a.name
+    });
+
+    document.getElementById('btn-modal-start-abs').addEventListener('click', () => { closeDemoModal(); startAbsCircuit(true); });
   }
 
   function closeDemoModal() {

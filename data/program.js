@@ -1027,7 +1027,108 @@ window.MASSEPRO_DATA = (() => {
     straight: { short: 'Classique', desc: 'Même charge sur toutes les séries' }
   };
 
-  const REST_PRESETS = [60, 90, 120, 150, 180];
+  const REST_PRESETS = [45, 60, 75, 90, 120, 150, 180];
 
-  return { EXERCISES, CARDIO_FINISHERS, WEEK_PLAN, SCHEME_LABELS, REST_PRESETS };
+  const REST_PACES = {
+    cut: {
+      id: 'cut',
+      label: '🔥 Sèche',
+      short: '1 min',
+      desc: 'Repos courts (1 min) : rythme cardio élevé pour brûler un maximum',
+      forceSec: 60,
+      volumeSec: 60,
+      forceLabel: '1 min',
+      volumeLabel: '1 min',
+      durationDelta: -10
+    },
+    balanced: {
+      id: 'balanced',
+      label: '⚡ Équilibré',
+      short: '1m – 1m30',
+      desc: 'Idéal perte de poids + muscle (1 min 30 Force · 1 min Volume)',
+      forceSec: 90,
+      volumeSec: 60,
+      forceLabel: '1 min 30',
+      volumeLabel: '1 min',
+      durationDelta: -5
+    },
+    strength: {
+      id: 'strength',
+      label: '🏋️ Force',
+      short: '2–3 min',
+      desc: 'Repos longs Fitadium (2 min – 2 min 30 Force · 60–75 s Volume)',
+      forceSec: null,
+      volumeSec: null,
+      forceLabel: '2–3 min',
+      volumeLabel: '60–90 s',
+      durationDelta: 0
+    }
+  };
+
+  /* Circuit Abdos Express 5 min (4 exercices 3D studio animés · 2 tours) */
+  const ABS_CIRCUIT = {
+    id: 'abs_express_5min',
+    name: 'Abdos Express 5 min',
+    shortName: 'Abdos 5 min',
+    rounds: 2,
+    workSec: 30,
+    restSec: 10,
+    met: 6.5,
+    exercises: [
+      {
+        id: 'abs_plank',
+        name: 'Gainage planche dynamique',
+        machine: 'Tapis au sol · Avant-bras (Body Saw)',
+        primaryMuscles: ['Abdos (grand droit)', 'Transverse'],
+        secondaryMuscles: ['Obliques', 'Épaules'],
+        phases: ['Planche alignée', 'Tension dynamique avant'],
+        img: 'assets/img/exo_abs_plank.webp',
+        tips: [
+          'Corps parfaitement aligné des épaules aux talons, rentre le nombril et serre les fessiers.',
+          'Avance et recule légèrement sur les avant-bras sans jamais creuser le bas du dos.'
+        ]
+      },
+      {
+        id: 'abs_bicycle',
+        name: 'Crunch vélo (Obliques)',
+        machine: 'Tapis au sol · Rotation contrôlée',
+        primaryMuscles: ['Obliques', 'Grand droit'],
+        secondaryMuscles: ['Fléchisseurs hanches'],
+        phases: ['Coude droit → genou gauche', 'Coude gauche → genou droit'],
+        img: 'assets/img/exo_abs_bicycle.webp',
+        tips: [
+          'Mains posées légèrement derrière les oreilles sans tirer sur la nuque.',
+          'Amène l’épaule vers le genou opposé en tendant l’autre jambe à ras du sol.'
+        ]
+      },
+      {
+        id: 'abs_leg_raise',
+        name: 'Relevés de jambes allongé',
+        machine: 'Tapis au sol · Bas des abdos',
+        primaryMuscles: ['Bas des abdos', 'Grand droit'],
+        secondaryMuscles: ['Fléchisseurs hanches', 'Quadriceps'],
+        phases: ['Descente ras du sol', 'Montée verticale 90°'],
+        img: 'assets/img/exo_abs_leg_raise.webp',
+        tips: [
+          'Plaque les lombaires au sol, mains à plat le long des hanches.',
+          'Freine la descente des jambes sans poser les talons au sol entre deux répétitions.'
+        ]
+      },
+      {
+        id: 'abs_mountain_climber',
+        name: 'Mountain Climbers',
+        machine: 'Tapis au sol · Abdos + Cardio brûle-graisse',
+        primaryMuscles: ['Abdos', 'Obliques'],
+        secondaryMuscles: ['Épaules', 'Quadriceps'],
+        phases: ['Genou droit poitrine', 'Genou gauche poitrine'],
+        img: 'assets/img/exo_abs_mountain_climber.webp',
+        tips: [
+          'Mains sous les épaules, bassin bas et stable : enchaîne les genoux vers la poitrine à bon rythme.',
+          'Souffle court et régulier pour garder la sangle abdominale verrouillée.'
+        ]
+      }
+    ]
+  };
+
+  return { EXERCISES, CARDIO_FINISHERS, WEEK_PLAN, SCHEME_LABELS, REST_PRESETS, REST_PACES, ABS_CIRCUIT };
 })();
