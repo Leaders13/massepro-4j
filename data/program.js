@@ -1130,5 +1130,208 @@ window.MASSEPRO_DATA = (() => {
     ]
   };
 
-  return { EXERCISES, CARDIO_FINISHERS, WEEK_PLAN, SCHEME_LABELS, REST_PRESETS, REST_PACES, ABS_CIRCUIT };
+  /* Objectifs utilisateur (adaptent calories, jauge de poids et rythme conseillé) */
+  const GOALS = {
+    cut: {
+      id: 'cut',
+      label: '🔥 Perdre du poids',
+      short: 'Sèche',
+      desc: 'Déficit calorique (−400 kcal) + cardio tapis 15 % pour sécher sans perdre ton muscle.',
+      kcalDelta: -400,
+      proteinPerKg: 1.9,
+      defaultRestPace: 'balanced',
+      habitLabel: 'Déficit kcal',
+      weeklyRateKg: 0.55
+    },
+    bulk: {
+      id: 'bulk',
+      label: '💪 Prendre du poids',
+      short: 'Prise de masse',
+      desc: 'Surplus propre (+300 kcal) + charges progressives pour prendre du muscle sec.',
+      kcalDelta: 300,
+      proteinPerKg: 1.85,
+      defaultRestPace: 'strength',
+      habitLabel: 'Surplus kcal',
+      weeklyRateKg: 0.35
+    },
+    recomp: {
+      id: 'recomp',
+      label: '⚡ Remise en forme',
+      short: 'Tonification',
+      desc: 'Maintien calorique + musculation & abdos pour te tonifier et gagner en énergie.',
+      kcalDelta: 0,
+      proteinPerKg: 1.7,
+      defaultRestPace: 'balanced',
+      habitLabel: 'Repas équilibrés',
+      weeklyRateKg: 0.35
+    }
+  };
+
+  /* Programmes multi-niveaux partageables (tous 100 % compatibles avec les 47 démos 3D) */
+  const PROGRAMS = {
+    fitadium_4j: {
+      id: 'fitadium_4j',
+      name: 'Haut / Bas — 4 jours',
+      shortName: '4 jours (Haut/Bas)',
+      level: 'Intermédiaire · Avancé',
+      schedule: 'Lun · Mar · Jeu · Ven',
+      desc: 'Le programme Fitadium Force & Volume : 2 séances Haut + 2 séances Bas.',
+      days: WEEK_PLAN
+    },
+    fullbody_3j: {
+      id: 'fullbody_3j',
+      name: 'Full Body — 3 jours',
+      shortName: '3 jours (Full Body)',
+      level: 'Débutant · Emploi du temps chargé',
+      schedule: 'Lun · Mer · Ven',
+      desc: 'Tout le corps travaillé 3 fois par semaine — idéal pour démarrer ou sécher vite.',
+      days: [
+        {
+          dayIndex: 1, dayName: 'Lundi', shortDay: 'Lun', type: 'workout',
+          id: 'fb_1', title: 'Full Body A — Bases', focus: 'Pectoraux · Dos · Jambes · Bras',
+          tag: 'Force', durationMin: 45, restLabel: '1 min 30', metStrength: 5.8,
+          exercises: [
+            { exerciseId: 'squat', sets: 3, reps: '8–10', restSec: 90 },
+            { exerciseId: 'bench_press', sets: 3, reps: '8–10', restSec: 90 },
+            { exerciseId: 'lat_pulldown', sets: 3, reps: '10–12', restSec: 75 },
+            { exerciseId: 'overhead_press', sets: 3, reps: '10–12', restSec: 75 },
+            { exerciseId: 'biceps_curl', sets: 3, reps: '12–15', restSec: 60 }
+          ]
+        },
+        {
+          dayIndex: 2, dayName: 'Mardi', shortDay: 'Mar', type: 'rest',
+          id: 'fb_rep_mar', title: 'Repos actif', focus: 'Récupération ou cardio / abdos optionnels',
+          tips: [
+            'Tes muscles récupèrent et se renforcent pendant les jours de repos.',
+            'Envie de bouger ? Lance le Tapis 15 % ou Abdos Express 5 min ci-dessous.'
+          ]
+        },
+        {
+          dayIndex: 3, dayName: 'Mercredi', shortDay: 'Mer', type: 'workout',
+          id: 'fb_2', title: 'Full Body B — Chaîne post.', focus: 'Ischios · Dos · Pecs · Triceps',
+          tag: 'Volume', durationMin: 45, restLabel: '1 min', metStrength: 5.7,
+          exercises: [
+            { exerciseId: 'romanian_deadlift', sets: 3, reps: '8–10', restSec: 90 },
+            { exerciseId: 'incline_db_press', sets: 3, reps: '10–12', restSec: 75 },
+            { exerciseId: 'barbell_row', sets: 3, reps: '8–10', restSec: 90 },
+            { exerciseId: 'lunges', sets: 3, reps: '10–12', restSec: 75 },
+            { exerciseId: 'triceps_pushdown', sets: 3, reps: '12–15', restSec: 60 }
+          ]
+        },
+        {
+          dayIndex: 4, dayName: 'Jeudi', shortDay: 'Jeu', type: 'rest',
+          id: 'fb_rep_jeu', title: 'Repos & Récupération', focus: 'Hydratation & mobilité',
+          tips: [
+            'Garde ton apport en protéines régulier même sans séance muscu.',
+            'Vise 7 à 8 h de sommeil avant la dernière séance de vendredi.'
+          ]
+        },
+        {
+          dayIndex: 5, dayName: 'Vendredi', shortDay: 'Ven', type: 'workout',
+          id: 'fb_3', title: 'Full Body C — Congestion', focus: 'Jambes · Pecs · Dos · Mollets',
+          tag: 'Volume', durationMin: 45, restLabel: '1 min', metStrength: 5.6,
+          exercises: [
+            { exerciseId: 'leg_press', sets: 3, reps: '10–12', restSec: 75 },
+            { exerciseId: 'dumbbell_fly', sets: 3, reps: '12–15', restSec: 60 },
+            { exerciseId: 'weighted_pullup', sets: 3, reps: '8–10', restSec: 90 },
+            { exerciseId: 'leg_curl', sets: 3, reps: '12–15', restSec: 60 },
+            { exerciseId: 'calf_raise', sets: 3, reps: '12–15', restSec: 60 }
+          ]
+        },
+        {
+          dayIndex: 6, dayName: 'Samedi', shortDay: 'Sam', type: 'rest',
+          id: 'fb_rep_sam', title: 'Repos actif', focus: 'Marche, abdos ou tapis doux',
+          tips: ['Une petite marche active ou le circuit Abdos 5 min entretient la forme sans fatigue.']
+        },
+        {
+          dayIndex: 0, dayName: 'Dimanche', shortDay: 'Dim', type: 'rest',
+          id: 'fb_rep_dim', title: 'Repos & Bilan', focus: 'Pesée hebdomadaire & préparation',
+          tips: ['Enregistre ta pesée dans Profil pour voir ta jauge avancer !']
+        }
+      ]
+    },
+    ppl_5j: {
+      id: 'ppl_5j',
+      name: 'Push / Pull / Legs — 5 jours',
+      shortName: '5 jours (PPL)',
+      level: 'Avancé · Volume maximal',
+      schedule: 'Lun · Mar · Mer · Ven · Sam',
+      desc: 'Découpage pro Push / Pull / Legs + rappel Haut & Bas pour exploser le volume.',
+      days: [
+        {
+          dayIndex: 1, dayName: 'Lundi', shortDay: 'Lun', type: 'workout',
+          id: 'ppl_push', title: 'Push — Pecs · Épaules · Triceps', focus: 'Poussée complète du haut du corps',
+          tag: 'Force', durationMin: 50, restLabel: '1 min 30', metStrength: 5.5,
+          exercises: [
+            { exerciseId: 'bench_press', sets: 4, reps: '6–8', restSec: 120 },
+            { exerciseId: 'incline_db_press', sets: 3, reps: '10–12', restSec: 90 },
+            { exerciseId: 'overhead_press', sets: 3, reps: '8–10', restSec: 90 },
+            { exerciseId: 'dumbbell_fly', sets: 3, reps: '12–15', restSec: 60 },
+            { exerciseId: 'triceps_pushdown', sets: 3, reps: '12–15', restSec: 60 }
+          ]
+        },
+        {
+          dayIndex: 2, dayName: 'Mardi', shortDay: 'Mar', type: 'workout',
+          id: 'ppl_pull', title: 'Pull — Dos · Biceps', focus: 'Tirage vertical, horizontal et bras',
+          tag: 'Force', durationMin: 45, restLabel: '1 min 30', metStrength: 5.4,
+          exercises: [
+            { exerciseId: 'weighted_pullup', sets: 4, reps: '6–8', restSec: 120 },
+            { exerciseId: 'barbell_row', sets: 4, reps: '8–10', restSec: 90 },
+            { exerciseId: 'lat_pulldown', sets: 3, reps: '10–12', restSec: 75 },
+            { exerciseId: 'biceps_curl', sets: 4, reps: '10–15', restSec: 60 }
+          ]
+        },
+        {
+          dayIndex: 3, dayName: 'Mercredi', shortDay: 'Mer', type: 'workout',
+          id: 'ppl_legs', title: 'Legs — Quadriceps · Ischios · Mollets', focus: 'Séance jambes complète',
+          tag: 'Force', durationMin: 50, restLabel: '1 min 30', metStrength: 6.3,
+          exercises: [
+            { exerciseId: 'squat', sets: 4, reps: '6–8', restSec: 120 },
+            { exerciseId: 'romanian_deadlift', sets: 4, reps: '8–10', restSec: 120 },
+            { exerciseId: 'leg_press', sets: 3, reps: '10–12', restSec: 90 },
+            { exerciseId: 'leg_curl', sets: 3, reps: '10–12', restSec: 60 },
+            { exerciseId: 'calf_raise', sets: 4, reps: '12–15', restSec: 60 }
+          ]
+        },
+        {
+          dayIndex: 4, dayName: 'Jeudi', shortDay: 'Jeu', type: 'rest',
+          id: 'ppl_rep_jeu', title: 'Repos milieu de semaine', focus: 'Recharge musculaire avant le rappel',
+          tips: [
+            'Après 3 jours intenses, privilégie le sommeil, l’eau et les protéines.',
+            'Option douce : 5 min d’Abdos Express ou 15 min de marche inclinée.'
+          ]
+        },
+        {
+          dayIndex: 5, dayName: 'Vendredi', shortDay: 'Ven', type: 'workout',
+          id: 'ppl_upper', title: 'Haut Volume — Congestion', focus: 'Pecs · Dos · Bras en séries longues',
+          tag: 'Volume', durationMin: 45, restLabel: '1 min', metStrength: 5.3,
+          exercises: [
+            { exerciseId: 'incline_db_press', sets: 3, reps: '10–15', restSec: 75 },
+            { exerciseId: 'lat_pulldown', sets: 3, reps: '10–15', restSec: 75 },
+            { exerciseId: 'dumbbell_fly', sets: 3, reps: '12–15', restSec: 60 },
+            { exerciseId: 'biceps_curl', sets: 3, reps: '12–15', restSec: 60 },
+            { exerciseId: 'triceps_pushdown', sets: 3, reps: '12–15', restSec: 60 }
+          ]
+        },
+        {
+          dayIndex: 6, dayName: 'Samedi', shortDay: 'Sam', type: 'workout',
+          id: 'ppl_lower', title: 'Bas Volume — Sculpture', focus: 'Fentes · Extensions · Ischios · Mollets',
+          tag: 'Volume', durationMin: 45, restLabel: '1 min', metStrength: 5.9,
+          exercises: [
+            { exerciseId: 'lunges', sets: 3, reps: '10–12', restSec: 75 },
+            { exerciseId: 'leg_extension', sets: 3, reps: '12–15', restSec: 60 },
+            { exerciseId: 'leg_curl', sets: 3, reps: '12–15', restSec: 60 },
+            { exerciseId: 'calf_raise', sets: 3, reps: '12–15', restSec: 60 }
+          ]
+        },
+        {
+          dayIndex: 0, dayName: 'Dimanche', shortDay: 'Dim', type: 'rest',
+          id: 'ppl_rep_dim', title: 'Repos complet & Bilan', focus: 'Prépare ta nouvelle semaine',
+          tips: ['Pesée hebdo dans Profil et repos complet pour repartir fort lundi !']
+        }
+      ]
+    }
+  };
+
+  return { EXERCISES, CARDIO_FINISHERS, WEEK_PLAN, SCHEME_LABELS, REST_PRESETS, REST_PACES, ABS_CIRCUIT, GOALS, PROGRAMS };
 })();

@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const { EXERCISES, CARDIO_FINISHERS, WEEK_PLAN, SCHEME_LABELS, REST_PRESETS, REST_PACES, ABS_CIRCUIT } = window.MASSEPRO_DATA;
+  const { EXERCISES, CARDIO_FINISHERS, WEEK_PLAN, SCHEME_LABELS, REST_PRESETS, REST_PACES, ABS_CIRCUIT, GOALS, PROGRAMS } = window.MASSEPRO_DATA;
 
   /* ============================================================
      1. PERSISTENT STATE (localStorage) + MIGRATIONS
@@ -30,15 +30,18 @@
     if (typeof st.soundEnabled !== 'boolean') st.soundEnabled = true;
     if (typeof st.voiceEnabled !== 'boolean') st.voiceEnabled = true;
     if (!st.demoViewMode) st.demoViewMode = 'animated';
+    if (!st.programId || !PROGRAMS[st.programId]) st.programId = 'fitadium_4j';
+    if (!st.goal || !GOALS[st.goal]) st.goal = 'cut';
     if (!st.restPace || !REST_PACES[st.restPace]) st.restPace = 'balanced';
     if (typeof st.expressMode !== 'boolean') st.expressMode = false;
     if (!st.profile) {
       st.profile = { configured: false, name: '', sex: 'M', age: 30, heightCm: 178, weightKg: 82, targetWeightKg: 75, startWeightKg: 82, weighIns: [] };
     }
+    if (typeof st.welcomeDismissed !== 'boolean') st.welcomeDismissed = Boolean(st.profile.configured);
     if (!Array.isArray(st.profile.weighIns)) st.profile.weighIns = [];
     if (typeof st.profile.startWeightKg !== 'number' || st.profile.startWeightKg <= 0) {
       const oldest = st.profile.weighIns.length ? st.profile.weighIns[st.profile.weighIns.length - 1].kg : st.profile.weightKg;
-      st.profile.startWeightKg = Math.max(Number(oldest) || 82, Number(st.profile.weightKg) || 82);
+      st.profile.startWeightKg = Number(oldest) || Number(st.profile.weightKg) || 82;
     }
     if (!st.completedThisWeek) st.completedThisWeek = {};
     if (!st.exPrefs) st.exPrefs = {};
@@ -56,6 +59,62 @@
   }
 
   const appState = loadState();
+
+  function getActiveProgram() {
+    return PROGRAMS[appState.programId] || PROGRAMS.fitadium_4j;
+  }
+
+  function getActiveWeekPlan() {
+    return getActiveProgram().days;
+  }
+
+  function getActiveGoal() {
+    return GOALS[appState.goal] || GOALS.cut;
+  }
+
+  function applyGoalSelection(goalId) {
+    const g = GOALS[goalId];
+    if (!g) return;
+    appState.goal = g.id;
+    appState.restPace = g.defaultRestPace;
+    const p = appState.profile;
+    if (g.id === 'bulk' && p.targetWeightKg <= p.weightKg) {
+      p.targetWeightKg = +(p.weightKg + 5).toFixed(1);
+      p.startWeightKg = p.weightKg;
+    } else if (g.id === 'cut' && p.targetWeightKg >= p.weightKg) {
+      p.targetWeightKg = Math.max(45, +(p.weightKg - 5).toFixed(1));
+      p.startWeightKg = p.weightKg;
+    }
+    saveState();
+  }
+
+  async function shareApp(feedbackBtnEl) {
+    const url = window.location.href.split('#')[0];
+    const shareData = {
+      title: 'MassePro — Coach Musculation & Cardio 3D',
+      text: 'Teste cette appli gratuite de muscu & perte de poids (47 démos 3D, programmes 3/4/5 jours, calculateur pyramidal et chrono vocal) 💪🔥',
+      url
+    };
+    const origText = feedbackBtnEl ? feedbackBtnEl.textContent : '';
+    try {
+      if (navigator.share) {
+        await navigator.share(shareData);
+        return;
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(url);
+        if (feedbackBtnEl) {
+          feedbackBtnEl.textContent = '✓ Lien copié !';
+          setTimeout(() => { feedbackBtnEl.textContent = origText; }, 2200);
+        }
+        return;
+      }
+    } catch (e) {}
+    if (feedbackBtnEl) {
+      feedbackBtnEl.textContent = 'Lien prêt à partager';
+      setTimeout(() => { feedbackBtnEl.textContent = origText; }, 2200);
+    }
+  }
 
   function getTodayDailyLog() {
     const key = todayIsoKey();
@@ -155,22 +214,48 @@
 
   function calcWeightGoalProgress() {
     const p = appState.profile;
+    const goal = getActiveGoal();
     const current = Math.max(35, Number(p.weightKg) || 80);
     const target = Math.max(35, Number(p.targetWeightKg) || 75);
+    const isGain = goal.id === 'bulk' || (goal.id !== 'cut' && target > current);
+    const isMaintain = goal.id === 'recomp' && Math.abs(current - target) < 0.5;
     const oldestWeighIn = p.weighIns && p.weighIns.length ? Number(p.weighIns[p.weighIns.length - 1].kg) : current;
-    const start = Math.max(Number(p.startWeightKg) || current, oldestWeighIn, current);
-    const totalToLose = Math.max(0, +(start - target).toFixed(1));
-    const lost = Math.max(0, +(start - current).toFixed(1));
-    const remaining = Math.max(0, +(current - target).toFixed(1));
-    const pct = totalToLose > 0 ? Math.min(100, Math.max(0, Math.round((lost / totalToLose) * 100))) : (remaining === 0 ? 100 : 0);
-    const weeklyRateKg = 0.55; // Rythme sain perte de gras + muscu (~0.5-0.6 kg/semaine)
+    const start = isGain
+      ? Math.min(Number(p.startWeightKg) || current, oldestWeighIn, current)
+      : Math.max(Number(p.startWeightKg) || current, oldestWeighIn, current);
+
+    const totalDelta = isGain ? Math.max(0, +(target - start).toFixed(1)) : Math.max(0, +(start - target).toFixed(1));
+    const doneDelta = isGain ? Math.max(0, +(current - start).toFixed(1)) : Math.max(0, +(start - current).toFixed(1));
+    const remaining = isGain ? Math.max(0, +(target - current).toFixed(1)) : Math.max(0, +(current - target).toFixed(1));
+    const pct = isMaintain
+      ? 100
+      : (totalDelta > 0 ? Math.min(100, Math.max(0, Math.round((doneDelta / totalDelta) * 100))) : (remaining === 0 ? 100 : 0));
+
+    const weeklyRateKg = goal.weeklyRateKg || 0.5;
     const weeksLeft = remaining > 0 ? Math.ceil(remaining / weeklyRateKg) : 0;
     const etaDate = new Date();
     etaDate.setDate(etaDate.getDate() + weeksLeft * 7);
     const etaLabel = remaining > 0
       ? etaDate.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })
       : 'Objectif atteint ! 🏆';
-    return { start, current, target, totalToLose, lost, remaining, pct, weeksLeft, etaLabel };
+
+    return {
+      mode: isMaintain ? 'maintain' : (isGain ? 'gain' : 'lose'),
+      sign: isGain ? '+' : '−',
+      start,
+      current,
+      target,
+      lost: doneDelta,
+      doneDelta,
+      remaining,
+      pct,
+      weeksLeft,
+      etaLabel,
+      weeklyRateKg,
+      doneText: isGain ? `Déjà +${doneDelta} kg pris` : `Déjà −${doneDelta} kg perdus`,
+      remainText: remaining > 0 ? `Plus que ${isGain ? '+' : '−'}${remaining} kg` : 'Objectif atteint 🏆',
+      shortBadge: remaining > 0 ? `${isGain ? '+' : '−'}${remaining} kg · ${pct}%` : 'Atteint 🏆'
+    };
   }
 
   function saveExPref(exId, patch) {
@@ -295,15 +380,16 @@
 
   function calcProfileMetrics() {
     const p = appState.profile;
+    const g = getActiveGoal();
     const w = Math.max(35, Number(p.weightKg) || 80);
     const h = Math.max(120, Number(p.heightCm) || 175);
     const a = Math.max(14, Number(p.age) || 30);
     const bmi = w / ((h / 100) ** 2);
     const bmr = Math.round(10 * w + 6.25 * h - 5 * a + (p.sex === 'F' ? -161 : 5));
     const tdee = Math.round(bmr * 1.55);
-    const cutTarget = Math.max(1400, tdee - 400);
-    const proteinG = Math.round(w * 1.85);
-    return { bmi: bmi.toFixed(1), bmr, tdee, cutTarget, proteinG };
+    const targetKcal = Math.max(1400, tdee + g.kcalDelta);
+    const proteinG = Math.round(w * g.proteinPerKg);
+    return { bmi: bmi.toFixed(1), bmr, tdee, cutTarget: targetKcal, targetKcal, proteinG };
   }
 
   function formatClock(sec) {
@@ -533,6 +619,22 @@
     0: '🎯 Dimanche Bilan : prépare tes charges pour démarrer lundi encore plus fort !'
   };
 
+  function getDailyMotivation(dayObj) {
+    if (appState.programId === 'fitadium_4j' && DAILY_MOTIVATION[dayObj.dayIndex]) {
+      return DAILY_MOTIVATION[dayObj.dayIndex];
+    }
+    if (dayObj.type === 'rest') {
+      return dayObj.dayIndex === 0
+        ? '🎯 Dimanche Bilan : enregistre ta pesée et recharge les batteries pour lundi !'
+        : '🔋 Jour de récup : tes muscles se construisent aujourd’hui (ou petit bonus Abdos 5 min / Tapis 15 % !).';
+    }
+    if (dayObj.title.includes('Full Body')) return `🔥 ${dayObj.dayName} Full Body : tout le corps en action, garde un bon rythme !`;
+    if (dayObj.title.includes('Push')) return '💪 Séance Push : pectoraux, épaules et triceps — contrôle chaque répétition !';
+    if (dayObj.title.includes('Pull')) return '⚡ Séance Pull : dos large et biceps solides — tire propre et fort !';
+    if (dayObj.title.includes('Legs') || dayObj.title.includes('Bas')) return '🦵 Séance Jambes : c’est celle qui brûle le plus d’énergie, lâche rien !';
+    return `🚀 ${dayObj.dayName} — ${dayObj.title} : donne tout sur chaque série !`;
+  }
+
   function getExerciseMotivation(doneExos, totalExos, exName) {
     const remaining = totalExos - doneExos;
     if (remaining === 1) {
@@ -587,9 +689,9 @@
     playTone(1046.5, 340, 'triangle', 0.22, 330);
     if (navigator.vibrate) navigator.vibrate([100, 60, 100, 60, 220]);
     if (weekComplete) {
-      speakFr("Félicitations ! Tu as bouclé les 4 séances de la semaine ! Quel mental !");
+      speakFr("Félicitations ! Tu as bouclé toutes les séances de ta semaine ! Quel mental !");
     } else {
-      speakFr(withCardio ? "Félicitations ! Musculation et cardio validés ! Tu as tout donné !" : "Félicitations ! Tu as fini ta séance !");
+      speakFr(withCardio ? "Félicitations ! Musculation et bonus validés ! Tu as tout donné !" : "Félicitations ! Tu as fini ta séance !");
     }
   }
 
@@ -1108,6 +1210,7 @@
      8. VIEW 1: AUTO-DAY HOME VIEW + DAILY FAT-LOSS TRACKER
      ============================================================ */
   let restPaceDrawerOpen = false;
+  let programSwitcherOpen = false;
 
   function renderTodayView() {
     clearPlayers();
@@ -1117,9 +1220,12 @@
     setNavState('today', true);
 
     const todayJsDay = new Date().getDay();
-    const dayObj = WEEK_PLAN.find(d => d.dayIndex === selectedDayIndex) || WEEK_PLAN[0];
+    const prog = getActiveProgram();
+    const goal = getActiveGoal();
+    const weekPlan = prog.days;
+    const dayObj = weekPlan.find(d => d.dayIndex === selectedDayIndex) || weekPlan[0];
     const isRealToday = dayObj.dayIndex === todayJsDay;
-    const workouts = WEEK_PLAN.filter(d => d.type === 'workout');
+    const workouts = weekPlan.filter(d => d.type === 'workout');
     const doneCount = workouts.filter(w => appState.completedThisWeek[w.id]).length;
     const greetingName = appState.profile.name ? `, ${appState.profile.name}` : '';
     const daily = getTodayDailyLog();
@@ -1127,15 +1233,45 @@
     const streak = computeStreak();
     const wg = calcWeightGoalProgress();
 
-    headerTitleEl.textContent = 'MassePro 4J';
-    headerSubtitleEl.textContent = `${isRealToday ? 'Aujourd’hui · ' : ''}${dayObj.dayName} · ${doneCount}/4 sem.`;
+    headerTitleEl.textContent = 'MassePro';
+    headerSubtitleEl.textContent = `${isRealToday ? 'Aujourd’hui · ' : ''}${dayObj.dayName} · ${doneCount}/${workouts.length} sem.`;
 
     const estTreadmillKcal = Math.round(calcCardioKcalPerMin('treadmill_incline', 15, 4.0) * 15);
     const estAbsKcal = calcAbsCircuitKcal();
 
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
-        ${!appState.profile.configured ? `
+        ${(!appState.welcomeDismissed && !appState.profile.configured) ? `
+          <section class="card stack-sm" style="border-color:rgba(229,57,53,0.5); background:linear-gradient(180deg, rgba(229,57,53,0.12), var(--bg-elevated));">
+            <div class="row-between">
+              <span class="badge badge-primary">Bienvenue 👋</span>
+              <button id="btn-dismiss-welcome" type="button" class="text-xs muted" style="font-weight:700;">Fermer ✕</button>
+            </div>
+            <div>
+              <h2 class="h3">Choisis ton objectif & ton rythme</h2>
+              <p class="text-xs muted" style="margin:3px 0 0;">Tout s’adapte automatiquement (séances, calories, repos & 47 démos 3D) et reste sauvegardé sur ton téléphone.</p>
+            </div>
+            <div class="grid-3">
+              ${Object.values(GOALS).map(g => `
+                <button type="button" data-pick-goal="${g.id}" class="pace-option-btn ${appState.goal === g.id ? 'active' : ''}">
+                  <div class="text-xs" style="font-weight:800;">${g.label}</div>
+                </button>
+              `).join('')}
+            </div>
+            <div class="grid-3">
+              ${Object.values(PROGRAMS).map(pr => `
+                <button type="button" data-pick-prog="${pr.id}" class="pace-option-btn ${appState.programId === pr.id ? 'active' : ''}">
+                  <div class="text-xs" style="font-weight:800;">${pr.shortName.split(' ')[0]} ${pr.shortName.split(' ')[1]}</div>
+                  <div class="text-xs muted" style="font-size:10px; margin-top:2px;">${pr.id === 'fullbody_3j' ? 'Full Body' : pr.id === 'ppl_5j' ? 'PPL' : 'Haut / Bas'}</div>
+                </button>
+              `).join('')}
+            </div>
+            <div class="grid-2">
+              <button id="btn-welcome-go" type="button" class="btn btn-primary" style="padding:10px; font-size:13px;">C’est parti ! 🚀</button>
+              <button id="btn-go-profile-banner" type="button" class="btn btn-secondary" style="padding:10px; font-size:12px;">Mon poids →</button>
+            </div>
+          </section>
+        ` : (!appState.profile.configured ? `
           <button id="btn-go-profile-banner" type="button" class="card card-compact row-between" style="text-align:left; border-color:rgba(229,57,53,0.45); background:rgba(229,57,53,0.1);">
             <div class="min-w-0">
               <div class="text-xs" style="font-weight:800; color:#ff6b6b;">Personnalise tes calories 🔥</div>
@@ -1143,11 +1279,50 @@
             </div>
             <span class="badge badge-primary" style="flex-shrink:0;">Profil →</span>
           </button>
+        ` : '')}
+
+        <!-- Active Program + Goal Quick Bar & Native Share -->
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button id="btn-toggle-prog-bar" type="button" class="subpanel row-between" style="flex:1; min-width:0; padding:7px 10px; cursor:pointer; border-color:${programSwitcherOpen ? 'rgba(229,57,53,0.55)' : 'var(--border)'};">
+            <span class="text-xs truncate" style="font-weight:800;">${goal.label} · <span class="text-primary">${prog.shortName}</span></span>
+            <span class="text-xs muted" style="flex-shrink:0; margin-left:6px;">${programSwitcherOpen ? '▲' : '▼'}</span>
+          </button>
+          <button id="btn-share-app-top" type="button" class="icon-pill" style="flex-shrink:0;" title="Partager l’appli à un proche">
+            <span>📤</span>
+            <span>Partager</span>
+          </button>
+        </div>
+
+        ${programSwitcherOpen ? `
+          <div class="pace-drawer stack-sm">
+            <div class="text-xs" style="font-weight:800;">1. Ton objectif</div>
+            <div class="grid-3">
+              ${Object.values(GOALS).map(g => `
+                <button type="button" data-pick-goal="${g.id}" class="pace-option-btn ${appState.goal === g.id ? 'active' : ''}">
+                  <div class="text-xs" style="font-weight:800;">${g.label}</div>
+                  <div class="text-xs muted" style="font-size:10px; margin-top:2px;">${g.short}</div>
+                </button>
+              `).join('')}
+            </div>
+            <div class="text-xs muted">${goal.desc}</div>
+            <div class="text-xs" style="font-weight:800; margin-top:4px;">2. Ton programme</div>
+            <div class="stack-sm" style="gap:6px;">
+              ${Object.values(PROGRAMS).map(pr => `
+                <button type="button" data-pick-prog="${pr.id}" class="pace-option-btn ${appState.programId === pr.id ? 'active' : ''}" style="text-align:left; padding:8px 10px;">
+                  <div class="row-between">
+                    <span class="text-xs" style="font-weight:800;">${pr.name}</span>
+                    <span class="text-xs muted">${pr.schedule}</span>
+                  </div>
+                  <div class="text-xs muted" style="font-size:11px; margin-top:2px;">${pr.desc}</div>
+                </button>
+              `).join('')}
+            </div>
+          </div>
         ` : ''}
 
         <!-- 7-Day Selector Strip -->
         <div class="day-strip">
-          ${WEEK_PLAN.map(d => {
+          ${weekPlan.map(d => {
             const sel = d.dayIndex === selectedDayIndex;
             const tod = d.dayIndex === todayJsDay;
             const done = d.type === 'workout' && Boolean(appState.completedThisWeek[d.id]);
@@ -1164,11 +1339,11 @@
           ? renderWorkoutDayBody(dayObj, isRealToday, estTreadmillKcal, greetingName)
           : renderRestDayBody(dayObj, isRealToday, estTreadmillKcal, estAbsKcal)}
 
-        <!-- Daily Fat-Loss Tracker: Weight Goal Gauge + Hydration + 3 Habits + Streak -->
+        <!-- Daily Goal Tracker: Weight Goal Gauge + Hydration + 3 Habits + Streak -->
         <section class="card card-compact stack-sm">
           <div class="row-between">
             <div>
-              <span class="eyebrow">Objectifs perte de poids du jour</span>
+              <span class="eyebrow">Objectifs du jour · ${goal.short}</span>
             </div>
             <span class="badge ${streak.currentStreak > 0 ? 'badge-success' : ''}">🔥 ${streak.currentStreak} j d’affilée</span>
           </div>
@@ -1177,14 +1352,14 @@
             <div class="row-between text-xs">
               <span style="font-weight:800;">🎯 Objectif poids (${wg.current} → ${wg.target} kg)</span>
               <span class="tabular ${wg.remaining === 0 ? 'text-success' : 'text-primary'}" style="font-weight:800;">
-                ${wg.remaining > 0 ? `−${wg.remaining} kg · ${wg.pct}%` : 'Atteint 🏆'}
+                ${wg.shortBadge}
               </span>
             </div>
             <div class="weight-gauge-track">
               <div class="weight-gauge-fill" style="width:${Math.max(wg.pct, wg.remaining > 0 ? 6 : 100)}%"></div>
             </div>
             <div class="row-between text-xs muted">
-              <span>${wg.lost > 0 ? `Déjà −${wg.lost} kg perdus` : `Départ ${wg.start} kg`}</span>
+              <span>${wg.doneDelta > 0 ? wg.doneText : `Départ ${wg.start} kg`}</span>
               <span>${wg.remaining > 0 ? `Cap estimé : ${wg.etaLabel}` : 'Bravo champion !'}</span>
             </div>
           </button>
@@ -1205,7 +1380,7 @@
 
           <div class="grid-3">
             <button type="button" data-habit="deficit" class="habit-pill ${daily.deficit ? 'checked' : ''}">
-              ${daily.deficit ? '✓ ' : ''}Déficit kcal
+              ${daily.deficit ? '✓ ' : ''}${goal.habitLabel}
             </button>
             <button type="button" data-habit="protein" class="habit-pill ${daily.protein ? 'checked' : ''}">
               ${daily.protein ? '✓ ' : ''}Protéines
@@ -1219,7 +1394,38 @@
     `;
 
     const profBanner = document.getElementById('btn-go-profile-banner');
-    if (profBanner) profBanner.addEventListener('click', renderProfileView);
+    if (profBanner) profBanner.addEventListener('click', () => { appState.welcomeDismissed = true; saveState(); renderProfileView(); });
+
+    const dismissWelcome = document.getElementById('btn-dismiss-welcome');
+    if (dismissWelcome) dismissWelcome.addEventListener('click', () => { appState.welcomeDismissed = true; saveState(); renderTodayView(); });
+
+    const welcomeGo = document.getElementById('btn-welcome-go');
+    if (welcomeGo) welcomeGo.addEventListener('click', () => { appState.welcomeDismissed = true; saveState(); soundSetDone(); renderTodayView(); });
+
+    const toggleProgBar = document.getElementById('btn-toggle-prog-bar');
+    if (toggleProgBar) toggleProgBar.addEventListener('click', () => { programSwitcherOpen = !programSwitcherOpen; renderTodayView(); });
+
+    const shareTopBtn = document.getElementById('btn-share-app-top');
+    if (shareTopBtn) shareTopBtn.addEventListener('click', () => shareApp(shareTopBtn));
+
+    document.querySelectorAll('[data-pick-goal]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        applyGoalSelection(btn.dataset.pickGoal);
+        soundSetDone();
+        renderTodayView();
+      });
+    });
+
+    document.querySelectorAll('[data-pick-prog]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (PROGRAMS[btn.dataset.pickProg]) {
+          appState.programId = btn.dataset.pickProg;
+          saveState();
+          soundSetDone();
+          renderTodayView();
+        }
+      });
+    });
 
     const wgBtn = document.getElementById('btn-today-weight-goal');
     if (wgBtn) wgBtn.addEventListener('click', renderProfileView);
@@ -1328,7 +1534,7 @@
         </div>
 
         <div class="coach-banner badge-primary" style="font-size:12px;">
-          ${DAILY_MOTIVATION[dayObj.dayIndex] || '🔥 Donne tout sur cette séance !'}
+          ${getDailyMotivation(dayObj)}
         </div>
 
         <div class="grid-3">
@@ -1445,7 +1651,7 @@
           <p class="text-xs muted" style="margin:5px 0 0;">${dayObj.focus}</p>
         </div>
         <div class="coach-banner badge-success" style="font-size:12px;">
-          ${DAILY_MOTIVATION[dayObj.dayIndex] || '🌿 Profite de ta récup pour revenir plus fort !'}
+          ${getDailyMotivation(dayObj)}
         </div>
         <div class="subpanel stack-sm">
           ${dayObj.tips.map(t => `<div class="text-xs" style="display:flex; gap:8px;"><span class="text-primary">•</span><span>${t}</span></div>`).join('')}
@@ -1500,7 +1706,7 @@
   let warmupState = null;
 
   function openWarmupView(workoutId) {
-    const plan = WEEK_PLAN.find(d => d.id === workoutId);
+    const plan = getActiveWeekPlan().find(d => d.id === workoutId);
     if (!plan) return;
     ensureAudio();
     requestWakeLock();
@@ -1619,7 +1825,7 @@
      10. ACTIVE GUIDED WORKOUT SESSION (+ MACHINE SETUP NOTES!)
      ============================================================ */
   function startWorkoutSession(workoutId) {
-    const plan = WEEK_PLAN.find(d => d.id === workoutId);
+    const plan = getActiveWeekPlan().find(d => d.id === workoutId);
     if (!plan) return;
     ensureAudio();
     requestWakeLock();
@@ -2884,7 +3090,7 @@
     if (appState.history.length > 60) appState.history.pop();
     saveState();
 
-    const weekWorkouts = WEEK_PLAN.filter(d => d.type === 'workout');
+    const weekWorkouts = getActiveWeekPlan().filter(d => d.type === 'workout');
     const weekDoneCount = weekWorkouts.filter(d => Boolean(appState.completedThisWeek[d.id])).length;
     const weekComplete = Boolean(session) && weekDoneCount >= weekWorkouts.length;
 
@@ -2892,8 +3098,8 @@
     activeWorkout = null;
     currentView = 'summary';
     headerTitleEl.textContent = weekComplete
-      ? '🏆 SEMAINE 4/4 COMPLÈTE !'
-      : (cardioResult ? 'FÉLICITATIONS ! Muscu + Cardio' : 'FÉLICITATIONS ! Séance finie');
+      ? `🏆 SEMAINE ${weekWorkouts.length}/${weekWorkouts.length} COMPLÈTE !`
+      : (cardioResult ? 'FÉLICITATIONS ! Muscu + Bonus' : 'FÉLICITATIONS ! Séance finie');
     headerSubtitleEl.textContent = `${totalKcal} kcal consommées`;
     setNavState('today', true);
 
@@ -2912,11 +3118,11 @@
         : `Félicitations${userName}, tu as fini ! 💪`;
 
     const subMessage = weekComplete
-      ? 'Incroyable ! Tu as validé les 4 séances de la semaine. Repose-toi bien, tes muscles se construisent maintenant !'
+      ? `Incroyable ! Tu as validé les ${weekWorkouts.length} séances de la semaine. Repose-toi bien, tes muscles se construisent maintenant !`
       : (cardioResult && session
-        ? 'Muscu + finisher cardio bouclés ! Ta courbe de force et tes calories ont été mises à jour.'
+        ? 'Muscu + bonus bouclés ! Ta courbe de force et tes calories ont été mises à jour.'
         : cardioResult
-        ? 'Session cardio brûle-graisse validée avec brio !'
+        ? 'Session bonus validée avec brio !'
         : 'Séance cochée dans ton planning et prochaines charges recalculées automatiquement.');
 
     mainEl.innerHTML = `
@@ -2936,7 +3142,7 @@
           ${session ? `
             <div class="coach-banner ${weekComplete ? 'badge-success' : 'badge-primary'}" style="text-align:center; font-weight:800;">
               ${weekComplete
-                ? '🏆 SEMAINE 4/4 COMPLÈTE ! Objectif hebdomadaire explosé !'
+                ? `🏆 SEMAINE ${weekWorkouts.length}/${weekWorkouts.length} COMPLÈTE ! Objectif hebdomadaire explosé !`
                 : `🔥 Séance ${weekDoneCount}/${weekWorkouts.length} de la semaine validée — plus que ${weekWorkouts.length - weekDoneCount} pour le sans-faute !`}
             </div>
           ` : ''}
@@ -3100,7 +3306,8 @@
     headerSubtitleEl.textContent = 'Graphiques, calories & simulateur';
     setNavState('stats', true);
 
-    const doneThisWeek = Object.keys(appState.completedThisWeek).length;
+    const weekWorkouts = getActiveWeekPlan().filter(d => d.type === 'workout');
+    const doneThisWeek = weekWorkouts.filter(w => Boolean(appState.completedThisWeek[w.id])).length;
     const totalKcalAll = appState.history.reduce((s, h) => s + (h.totalKcal || 0), 0);
     const simEx = EXERCISES[simExId];
     const simPref = getExPref(simExId);
@@ -3110,7 +3317,7 @@
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
         <section class="grid-3">
-          <div class="card card-compact"><div class="text-xs muted">Semaine</div><div class="tabular" style="font-size:20px; font-weight:900; margin-top:3px;">${doneThisWeek}/4</div></div>
+          <div class="card card-compact"><div class="text-xs muted">Semaine</div><div class="tabular" style="font-size:20px; font-weight:900; margin-top:3px;">${doneThisWeek}/${weekWorkouts.length}</div></div>
           <div class="card card-compact"><div class="text-xs muted">Séances</div><div class="tabular" style="font-size:20px; font-weight:900; margin-top:3px;">${appState.history.length}</div></div>
           <div class="card card-compact"><div class="text-xs muted">Brûlées</div><div class="tabular text-primary" style="font-size:18px; font-weight:900; margin-top:3px;">${totalKcalAll} kcal</div></div>
         </section>
@@ -3236,6 +3443,8 @@
     setNavState('profile', true);
 
     const p = appState.profile;
+    const goal = getActiveGoal();
+    const prog = getActiveProgram();
     const m = calcProfileMetrics();
     const wg = calcWeightGoalProgress();
     const diffKg = +(p.weightKg - p.targetWeightKg).toFixed(1);
@@ -3243,10 +3452,41 @@
 
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
-        <!-- Animated Weight-Loss Goal Gauge + Target Date Projection -->
+        <!-- Multi-Goal & Multi-Program Switcher + Share -->
+        <section class="card stack-sm">
+          <div class="row-between">
+            <span class="eyebrow">Mon objectif & programme</span>
+            <span class="badge badge-primary">${prog.shortName}</span>
+          </div>
+          <div class="grid-3">
+            ${Object.values(GOALS).map(g => `
+              <button type="button" data-prof-goal="${g.id}" class="pace-option-btn ${appState.goal === g.id ? 'active' : ''}">
+                <div class="text-xs" style="font-weight:800;">${g.label}</div>
+                <div class="text-xs muted" style="font-size:10px; margin-top:2px;">${g.short}</div>
+              </button>
+            `).join('')}
+          </div>
+          <div class="text-xs muted">${goal.desc}</div>
+          <div class="stack-sm" style="gap:6px;">
+            ${Object.values(PROGRAMS).map(pr => `
+              <button type="button" data-prof-prog="${pr.id}" class="pace-option-btn ${appState.programId === pr.id ? 'active' : ''}" style="text-align:left; padding:8px 10px;">
+                <div class="row-between">
+                  <span class="text-xs" style="font-weight:800;">${pr.name}</span>
+                  <span class="text-xs muted">${pr.schedule}</span>
+                </div>
+                <div class="text-xs muted" style="font-size:11px; margin-top:2px;">${pr.desc}</div>
+              </button>
+            `).join('')}
+          </div>
+          <button id="btn-share-app-profile" type="button" class="btn btn-secondary" style="padding:10px; font-size:13px;">
+            📤 Partager l’appli à un ami (gratuit)
+          </button>
+        </section>
+
+        <!-- Animated Weight Goal Gauge + Target Date Projection -->
         <section class="card stack-sm" style="border-color:${wg.remaining === 0 ? 'rgba(34,197,94,0.5)' : 'rgba(229,57,53,0.4)'};">
           <div class="row-between">
-            <span class="eyebrow ${wg.remaining === 0 ? 'text-success' : 'text-primary'}">🎯 Cap perte de poids</span>
+            <span class="eyebrow ${wg.remaining === 0 ? 'text-success' : 'text-primary'}">🎯 Cap ${wg.mode === 'gain' ? 'prise de masse' : wg.mode === 'maintain' ? 'maintien' : 'perte de poids'}</span>
             <span class="badge ${wg.remaining === 0 ? 'badge-success' : 'badge-primary'} tabular">${wg.pct}% atteint</span>
           </div>
           <div class="row-between" style="align-items:baseline;">
@@ -3255,7 +3495,7 @@
               <span class="text-xs muted"> → objectif <strong style="color:var(--fg);">${wg.target} kg</strong></span>
             </div>
             <span class="text-xs ${wg.remaining === 0 ? 'text-success' : 'text-warning'}" style="font-weight:800;">
-              ${wg.remaining > 0 ? `Plus que −${wg.remaining} kg` : 'Objectif atteint 🏆'}
+              ${wg.remainText}
             </span>
           </div>
           <div class="weight-gauge-track">
@@ -3263,8 +3503,8 @@
           </div>
           <div class="grid-3">
             <div class="subpanel" style="padding:8px;">
-              <div class="text-xs muted">Déjà perdu</div>
-              <div class="tabular text-success" style="font-size:14px; font-weight:900; margin-top:2px;">−${wg.lost} kg</div>
+              <div class="text-xs muted">${wg.mode === 'gain' ? 'Déjà pris' : 'Déjà perdu'}</div>
+              <div class="tabular text-success" style="font-size:14px; font-weight:900; margin-top:2px;">${wg.sign}${wg.doneDelta} kg</div>
             </div>
             <div class="subpanel" style="padding:8px;">
               <div class="text-xs muted">Reste</div>
@@ -3277,7 +3517,7 @@
           </div>
           <div class="text-xs muted">
             ${wg.remaining > 0
-              ? `Projection basée sur un rythme sain de ~0,55 kg/sem (~${wg.weeksLeft} sem.) tout en préservant ta masse musculaire.`
+              ? `Projection basée sur un rythme sain de ~${wg.weeklyRateKg.toFixed(2).replace('.', ',')} kg/sem (~${wg.weeksLeft} sem.).`
               : 'Bravo ! Tu as atteint ton poids cible — tu peux fixer un nouvel objectif ci-dessous.'}
           </div>
         </section>
@@ -3285,24 +3525,24 @@
         <!-- Metabolic Summary -->
         <section class="card stack-sm">
           <div class="row-between">
-            <span class="eyebrow">Tes repères perte de poids</span>
+            <span class="eyebrow">Tes repères · ${goal.short}</span>
             <span class="badge badge-primary tabular">IMC ${m.bmi}</span>
           </div>
           <div class="grid-3">
-            <div class="subpanel" style="padding:9px 8px;"><div class="text-xs muted">Cible / jour</div><div class="tabular text-primary" style="font-size:15px; font-weight:900; margin-top:2px;">${m.cutTarget} kcal</div></div>
+            <div class="subpanel" style="padding:9px 8px;"><div class="text-xs muted">Cible / jour</div><div class="tabular text-primary" style="font-size:15px; font-weight:900; margin-top:2px;">${m.targetKcal} kcal</div></div>
             <div class="subpanel" style="padding:9px 8px;"><div class="text-xs muted">Protéines</div><div class="tabular" style="font-size:15px; font-weight:900; margin-top:2px;">${m.proteinG} g/j</div></div>
             <div class="subpanel" style="padding:9px 8px;"><div class="text-xs muted">Tapis 15%</div><div class="tabular text-success" style="font-size:15px; font-weight:900; margin-top:2px;">${estTreadmill15} kcal</div></div>
           </div>
           <div class="text-xs muted">
             Métabolisme de base : <strong style="color:var(--fg);">${m.bmr} kcal</strong> · Maintien actif : <strong style="color:var(--fg);">${m.tdee} kcal</strong>
-            ${diffKg > 0 ? ` · Objectif : <strong class="text-success">−${diffKg} kg</strong>` : ''}
+            ${diffKg !== 0 ? ` · Cible : <strong class="text-success">${diffKg > 0 ? `−${diffKg}` : `+${Math.abs(diffKg)}`} kg</strong>` : ''}
           </div>
         </section>
 
-        <!-- Weight Loss Curve SVG -->
+        <!-- Weight Curve SVG -->
         <section class="card stack-sm">
           <div class="row-between">
-            <h2 class="h3">Courbe de perte de poids</h2>
+            <h2 class="h3">Courbe d’évolution du poids</h2>
             <button id="btn-log-weight" type="button" class="badge badge-primary">+ Pesée ${p.weightKg} kg</button>
           </div>
           ${renderWeightChartSvg()}
@@ -3380,11 +3620,33 @@
       </div>
     `;
 
+    document.querySelectorAll('[data-prof-goal]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        applyGoalSelection(btn.dataset.profGoal);
+        soundSetDone();
+        renderProfileView();
+      });
+    });
+
+    document.querySelectorAll('[data-prof-prog]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (PROGRAMS[btn.dataset.profProg]) {
+          appState.programId = btn.dataset.profProg;
+          saveState();
+          soundSetDone();
+          renderProfileView();
+        }
+      });
+    });
+
+    const shareProfBtn = document.getElementById('btn-share-app-profile');
+    if (shareProfBtn) shareProfBtn.addEventListener('click', () => shareApp(shareProfBtn));
+
     document.getElementById('btn-save-profile').addEventListener('click', () => {
       const newW = Math.max(35, Number(document.getElementById('prof-weight').value) || 80);
       appState.profile.name = document.getElementById('prof-name').value.trim();
       appState.profile.sex = document.getElementById('prof-sex').value;
-      if (!appState.profile.configured || !appState.profile.startWeightKg || newW > appState.profile.startWeightKg) {
+      if (!appState.profile.configured || !appState.profile.startWeightKg) {
         appState.profile.startWeightKg = newW;
       }
       appState.profile.weightKg = newW;
@@ -3392,6 +3654,7 @@
       appState.profile.heightCm = Math.max(120, Number(document.getElementById('prof-height').value) || 175);
       appState.profile.age = Math.max(14, Number(document.getElementById('prof-age').value) || 30);
       appState.profile.configured = true;
+      appState.welcomeDismissed = true;
       saveState();
       renderProfileView();
       const msg = document.getElementById('profile-saved-msg');
@@ -3400,11 +3663,10 @@
 
     document.getElementById('btn-log-weight').addEventListener('click', () => {
       const w = Math.max(35, Number(document.getElementById('prof-weight').value) || appState.profile.weightKg);
-      if (!appState.profile.startWeightKg || w > appState.profile.startWeightKg) {
-        appState.profile.startWeightKg = w;
-      }
+      if (!appState.profile.startWeightKg) appState.profile.startWeightKg = w;
       appState.profile.weightKg = w;
       appState.profile.configured = true;
+      appState.welcomeDismissed = true;
       appState.profile.weighIns.unshift({
         date: new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }),
         kg: w
