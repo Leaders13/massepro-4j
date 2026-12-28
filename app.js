@@ -35,10 +35,11 @@
     if (!st.restPace || !REST_PACES[st.restPace]) st.restPace = 'balanced';
     if (typeof st.expressMode !== 'boolean') st.expressMode = false;
     if (!st.profile) {
-      st.profile = { configured: false, name: '', sex: 'M', age: 30, heightCm: 178, weightKg: 82, targetWeightKg: 75, startWeightKg: 82, weighIns: [] };
+      st.profile = { configured: false, name: '', sex: 'M', age: 30, heightCm: 178, weightKg: 82, targetWeightKg: 75, startWeightKg: 82, weighIns: [], waistCm: null, waistLogs: [] };
     }
     if (typeof st.welcomeDismissed !== 'boolean') st.welcomeDismissed = Boolean(st.profile.configured);
     if (!Array.isArray(st.profile.weighIns)) st.profile.weighIns = [];
+    if (!Array.isArray(st.profile.waistLogs)) st.profile.waistLogs = [];
     if (typeof st.profile.startWeightKg !== 'number' || st.profile.startWeightKg <= 0) {
       const oldest = st.profile.weighIns.length ? st.profile.weighIns[st.profile.weighIns.length - 1].kg : st.profile.weightKg;
       st.profile.startWeightKg = Number(oldest) || Number(st.profile.weightKg) || 82;
@@ -51,6 +52,8 @@
     if (!Array.isArray(st.playlists)) st.playlists = [];
     if (!st.dailyLog) st.dailyLog = {};
     if (!Array.isArray(st.activeDates)) st.activeDates = [];
+    if (!st.activeSessionDraft) st.activeSessionDraft = null;
+    if (typeof st.reminderHour !== 'string') st.reminderHour = '18:00';
     return st;
   }
 
@@ -59,6 +62,109 @@
   }
 
   const appState = loadState();
+
+  function persistActiveWorkout() {
+    if (!activeWorkout) return;
+    appState.activeSessionDraft = {
+      planId: activeWorkout.plan.id,
+      programId: appState.programId,
+      startedAt: activeWorkout.startedAt,
+      exoIndex: activeWorkout.exoIndex,
+      logs: activeWorkout.logs,
+      savedAt: Date.now()
+    };
+    saveState();
+  }
+
+  function clearActiveWorkoutDraft() {
+    appState.activeSessionDraft = null;
+    saveState();
+  }
+
+  function deleteHistoryEntry(historyId) {
+    const idx = appState.history.findIndex(h => h.id === historyId);
+    if (idx === -1) return;
+    const removed = appState.history[idx];
+    appState.history.splice(idx, 1);
+    if (removed.planId && appState.completedThisWeek[removed.planId]) {
+      const stillExists = appState.history.some(h => h.planId === removed.planId && (Date.now() - (h.timestamp || 0)) < 7 * 86400000);
+      if (!stillExists) delete appState.completedThisWeek[removed.planId];
+    }
+    saveState();
+  }
+
+  function resetTestSessions() {
+    appState.history = [];
+    appState.completedThisWeek = {};
+    appState.oneRmHistory = {};
+    appState.activeDates = [];
+    appState.dailyLog = {};
+    appState.activeSessionDraft = null;
+    Object.keys(appState.variantData).forEach(k => {
+      const v = appState.variantData[k];
+      if (v) {
+        delete v.lastSetsSummary;
+        delete v.lastDate;
+        delete v.lastMaxWeight;
+        delete v.best1RM;
+        delete v.nextSuggestedStart;
+      }
+    });
+    saveState();
+  }
+
+  function downloadCalendarIcs(hourStr = '18:00') {
+    const [hh, mm] = (hourStr || '18:00').split(':').map(n => Math.max(0, Number(n) || 0));
+    const prog = getActiveProgram();
+    const workouts = prog.days.filter(d => d.type === 'workout');
+    const byDayMap = { 0: 'SU', 1: 'MO', 2: 'TU', 3: 'WE', 4: 'TH', 5: 'FR', 6: 'SA' };
+    const pad = n => String(n).padStart(2, '0');
+    const now = new Date();
+    const stamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}T${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}00Z`;
+
+    const events = workouts.map(w => {
+      const d = new Date();
+      const diff = (w.dayIndex - d.getDay() + 7) % 7;
+      d.setDate(d.getDate() + diff);
+      const ymd = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
+      const startT = `${ymd}T${pad(hh)}${pad(mm)}00`;
+      const endMin = hh * 60 + mm + getEffectiveDurationMin(w);
+      const endT = `${ymd}T${pad(Math.floor(endMin / 60) % 24)}${pad(endMin % 60)}00`;
+      return [
+        'BEGIN:VEVENT',
+        `UID:forge-${prog.id}-${w.id}@forge.app`,
+        `DTSTAMP:${stamp}`,
+        `DTSTART:${startT}`,
+        `DTEND:${endT}`,
+        `RRULE:FREQ=WEEKLY;BYDAY=${byDayMap[w.dayIndex]}`,
+        `SUMMARY:FORGE — ${w.title}`,
+        `DESCRIPTION:${w.focus} · Ouvre ton appli FORGE : ${window.location.href.split('#')[0]}`,
+        'BEGIN:VALARM',
+        'TRIGGER:-PT30M',
+        'ACTION:DISPLAY',
+        `DESCRIPTION:Séance FORGE dans 30 min : ${w.title}`,
+        'END:VALARM',
+        'END:VEVENT'
+      ].join('\r\n');
+    }).join('\r\n');
+
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//FORGE//Coach Muscu & Cardio 3D//FR',
+      'CALSCALE:GREGORIAN',
+      events,
+      'END:VCALENDAR'
+    ].join('\r\n');
+
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `forge-planning-${prog.id}.ics`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 
   function getActiveProgram() {
     return PROGRAMS[appState.programId] || PROGRAMS.fitadium_4j;
@@ -1312,8 +1418,28 @@
     const estTreadmillKcal = Math.round(calcCardioKcalPerMin('treadmill_incline', 15, 4.0) * 15);
     const estAbsKcal = calcAbsCircuitKcal();
 
+    const draft = appState.activeSessionDraft && (Date.now() - appState.activeSessionDraft.savedAt < 6 * 3600 * 1000)
+      ? appState.activeSessionDraft
+      : null;
+    const draftPlan = draft ? (PROGRAMS[draft.programId]?.days || weekPlan).find(d => d.id === draft.planId) : null;
+
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
+        ${draft && draftPlan ? `
+          <section class="card card-compact stack-sm" style="border-color:rgba(245,158,11,0.55); background:rgba(245,158,11,0.1);">
+            <div class="row-between">
+              <div class="min-w-0">
+                <div class="text-xs text-warning" style="font-weight:800;">⏸️ Séance en cours sauvegardée</div>
+                <div class="text-xs muted truncate">${draftPlan.dayName} — ${draftPlan.title}</div>
+              </div>
+              <button id="btn-discard-draft" type="button" class="btn-ghost muted" style="padding:4px 8px; flex-shrink:0;">✕</button>
+            </div>
+            <button id="btn-resume-draft" type="button" class="btn btn-primary" style="padding:10px; font-size:13px;">
+              ▶ Reprendre exactement où tu étais
+            </button>
+          </section>
+        ` : ''}
+
         ${(!appState.welcomeDismissed && !appState.profile.configured) ? `
           <section class="card stack-sm" style="border-color:rgba(229,57,53,0.5); background:linear-gradient(180deg, rgba(229,57,53,0.12), var(--bg-elevated));">
             <div class="row-between">
@@ -1466,6 +1592,11 @@
       </div>
     `;
 
+    const resumeBtn = document.getElementById('btn-resume-draft');
+    if (resumeBtn) resumeBtn.addEventListener('click', resumeWorkoutDraft);
+    const discardBtn = document.getElementById('btn-discard-draft');
+    if (discardBtn) discardBtn.addEventListener('click', () => { clearActiveWorkoutDraft(); renderTodayView(); });
+
     const profBanner = document.getElementById('btn-go-profile-banner');
     if (profBanner) profBanner.addEventListener('click', () => { appState.welcomeDismissed = true; saveState(); renderProfileView(); });
 
@@ -1506,6 +1637,15 @@
     document.querySelectorAll('.day-pill').forEach(btn => {
       btn.addEventListener('click', () => { selectedDayIndex = Number(btn.dataset.day); renderTodayView(); });
     });
+
+    const uncheckDayBtn = document.getElementById('btn-uncheck-day');
+    if (uncheckDayBtn) {
+      uncheckDayBtn.addEventListener('click', () => {
+        delete appState.completedThisWeek[dayObj.id];
+        saveState();
+        renderTodayView();
+      });
+    }
 
     const toggleRestBtn = document.getElementById('btn-toggle-rest-pace');
     if (toggleRestBtn) {
@@ -1590,7 +1730,7 @@
           <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
             <span class="badge badge-primary">${isRealToday ? `Aujourd’hui${escapeHtml(greetingName)}` : dayObj.dayName}</span>
             <span class="badge">${dayObj.tag} · ~${effDuration} min</span>
-            ${isDone ? '<span class="badge badge-success">Validée ✓</span>' : ''}
+            ${isDone ? '<button id="btn-uncheck-day" type="button" class="badge badge-success" title="Cliquer pour décocher cette séance">Validée ✓ · ✕</button>' : ''}
           </div>
           <button id="btn-toggle-express" type="button" class="express-toggle-btn ${appState.expressMode ? 'active' : ''}" title="Mode Express 30 min (3 séries · 1 min repos)">
             <span>⚡</span>
@@ -1910,6 +2050,7 @@
       exoIndex: 0,
       showTips: false,
       showConfig: false,
+      showAddExo: false,
       coachNotice: null,
       logs: plan.exercises.map(item => {
         const pref = getExPref(item.exerciseId, item.restSec);
@@ -1928,13 +2069,44 @@
       })
     };
 
+    persistActiveWorkout();
+    startWorkoutElapsedLoop();
+    renderWorkoutStep();
+  }
+
+  function resumeWorkoutDraft() {
+    const draft = appState.activeSessionDraft;
+    if (!draft) return;
+    const plan = (PROGRAMS[draft.programId]?.days || getActiveWeekPlan()).find(d => d.id === draft.planId);
+    if (!plan || !Array.isArray(draft.logs) || !draft.logs.length) {
+      clearActiveWorkoutDraft();
+      renderTodayView();
+      return;
+    }
+    ensureAudio();
+    requestWakeLock();
+    preloadCoachClips(['coach_rest_done', 'coach_exo_start', 'coach_exo_mid', 'coach_exo_half', 'coach_exo_last', 'coach_muscu_done', 'coach_done_session', 'coach_done_bonus', 'coach_done_week']);
+
+    activeWorkout = {
+      plan,
+      startedAt: draft.startedAt || Date.now(),
+      exoIndex: Math.min(draft.exoIndex || 0, draft.logs.length - 1),
+      showTips: false,
+      showConfig: false,
+      showAddExo: false,
+      coachNotice: { type: 'success', text: 'Séance reprise exactement où tu t’étais arrêté ✓' },
+      logs: draft.logs
+    };
+    startWorkoutElapsedLoop();
+    renderWorkoutStep();
+  }
+
+  function startWorkoutElapsedLoop() {
     if (workoutElapsedInterval) clearInterval(workoutElapsedInterval);
     workoutElapsedInterval = setInterval(() => {
       const el = document.getElementById('workout-elapsed');
       if (el && activeWorkout) el.textContent = formatClock(Math.floor((Date.now() - activeWorkout.startedAt) / 1000));
     }, 1000);
-
-    renderWorkoutStep();
   }
 
   function getActiveSetIndex(log) {
@@ -1954,6 +2126,7 @@
     });
     saveExPref(log.exerciseId, { variantId: log.variantId, mode: log.mode, restSec: log.restSec });
     saveVariantData(log.exerciseId, log.variantId, { startWeight: log.startWeight });
+    persistActiveWorkout();
   }
 
   function switchWorkoutVariant(log, newVariantId) {
@@ -1985,10 +2158,11 @@
     const activeSetIdx = getActiveSetIndex(curLog);
     const curSet = curLog.sets[activeSetIdx];
     const allSetsDoneInExo = curLog.sets.every(s => s.done);
+    const hasAnyDoneInExo = curLog.sets.some(s => s.done);
 
     const totalSetsAll = logs.reduce((s, l) => s + l.sets.length, 0);
     const completedSetsAll = logs.reduce((s, l) => s + l.sets.filter(x => x.done).length, 0);
-    const progressPct = Math.round((completedSetsAll / totalSetsAll) * 100);
+    const progressPct = totalSetsAll > 0 ? Math.round((completedSetsAll / totalSetsAll) * 100) : 0;
     const elapsedSec = Math.floor((Date.now() - activeWorkout.startedAt) / 1000);
     const est1RM = estimate1RM(curSet.weight, curSet.reps);
     const plates = variant.equipmentType === 'barbell' ? computePlatesPerSide(curSet.weight, variant.barWeight) : null;
@@ -2006,6 +2180,8 @@
     } else if (allSetsDoneInExo) {
       ctaText = 'Passer à l’exercice suivant →';
     }
+
+    const availableBonusExos = Object.values(EXERCISES).filter(e => !logs.some(l => l.exerciseId === e.id));
 
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
@@ -2028,7 +2204,26 @@
               </button>
             `;
           }).join('')}
+          ${availableBonusExos.length > 0 ? `
+            <button id="btn-toggle-add-exo" type="button" class="chip" style="border-style:dashed; color:var(--primary);">
+              + Exo bonus
+            </button>
+          ` : ''}
         </div>
+
+        ${activeWorkout.showAddExo && availableBonusExos.length > 0 ? `
+          <div class="pace-drawer stack-sm">
+            <div class="row-between">
+              <span class="text-xs" style="font-weight:800;">Ajouter un exercice bonus à ta séance</span>
+              <button id="btn-close-add-exo" type="button" class="text-xs muted" style="font-weight:700;">Fermer ✕</button>
+            </div>
+            <div class="chip-row no-scrollbar" style="flex-wrap:wrap;">
+              ${availableBonusExos.map(e => `
+                <button type="button" data-add-bonus-ex="${e.id}" class="chip" style="font-size:11px;">+ ${e.name}</button>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
 
         <!-- 3D STUDIO CARD + VARIANT SWITCHER + MACHINE SETUP NOTE -->
         <section class="card card-compact stack-sm">
@@ -2041,9 +2236,12 @@
               </div>
               <h2 class="h2 truncate" style="margin-top:4px;">${ex.name}</h2>
             </div>
-            <button id="btn-toggle-tips" type="button" class="btn-ghost" style="flex-shrink:0;">
-              ${activeWorkout.showTips ? 'Masquer' : 'Consignes'}
-            </button>
+            <div style="display:flex; gap:5px; flex-shrink:0;">
+              ${logs.length > 1 ? `<button id="btn-skip-exo" type="button" class="btn-ghost muted" title="Passer / retirer cet exercice">Passer</button>` : ''}
+              <button id="btn-toggle-tips" type="button" class="btn-ghost">
+                ${activeWorkout.showTips ? 'Masquer' : 'Consignes'}
+              </button>
+            </div>
           </div>
 
           <div class="stack-sm" style="gap:5px;">
@@ -2142,9 +2340,12 @@
         <section class="card card-compact stack-sm">
           <div class="row-between">
             <span class="eyebrow">Plan des séries</span>
-            <span class="text-xs text-primary" style="font-weight:800;">
-              ${allSetsDoneInExo ? 'Toutes validées ✓' : `Série ${activeSetIdx + 1} / ${curLog.sets.length}`}
-            </span>
+            <div style="display:flex; align-items:center; gap:8px;">
+              ${hasAnyDoneInExo ? `<button id="btn-undo-last-set" type="button" class="text-xs muted" style="font-weight:800;" title="Annuler la dernière série validée">↩ Annuler</button>` : ''}
+              <span class="text-xs text-primary" style="font-weight:800;">
+                ${allSetsDoneInExo ? 'Toutes validées ✓' : `Série ${activeSetIdx + 1} / ${curLog.sets.length}`}
+              </span>
+            </div>
           </div>
 
           ${curPref.lastSetsSummary ? (() => {
@@ -2254,6 +2455,66 @@
       saveVariantData(curLog.exerciseId, curLog.variantId, { machineNote: e.target.value });
     });
 
+    const addExoToggle = document.getElementById('btn-toggle-add-exo');
+    if (addExoToggle) addExoToggle.addEventListener('click', () => { activeWorkout.showAddExo = !activeWorkout.showAddExo; renderWorkoutStep(); });
+    const closeAddExo = document.getElementById('btn-close-add-exo');
+    if (closeAddExo) closeAddExo.addEventListener('click', () => { activeWorkout.showAddExo = false; renderWorkoutStep(); });
+    document.querySelectorAll('[data-add-bonus-ex]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const bonusExId = btn.dataset.addBonusEx;
+        const bEx = EXERCISES[bonusExId];
+        if (!bEx) return;
+        const bPref = getExPref(bonusExId, 60);
+        const bStart = bPref.nextSuggestedStart ?? bPref.startWeight;
+        activeWorkout.logs.push({
+          exerciseId: bonusExId,
+          variantId: bPref.variantId,
+          baseRepsLabel: '10–12',
+          mode: bPref.mode,
+          startWeight: bStart,
+          restSec: getEffectiveRestSec(activeWorkout.plan, { restSec: 60 }, bPref),
+          sets: buildSmartSets(bonusExId, bPref.variantId, bStart, 3, '10–12', bPref.mode)
+        });
+        activeWorkout.showAddExo = false;
+        activeWorkout.exoIndex = activeWorkout.logs.length - 1;
+        activeWorkout.coachNotice = { type: 'success', text: `Exercice bonus ajouté : ${bEx.name} (3 séries) 💪` };
+        persistActiveWorkout();
+        renderWorkoutStep();
+      });
+    });
+
+    const skipExoBtn = document.getElementById('btn-skip-exo');
+    if (skipExoBtn) {
+      skipExoBtn.addEventListener('click', () => {
+        if (activeWorkout.logs.length <= 1) return;
+        const skippedName = EXERCISES[curLog.exerciseId].name;
+        activeWorkout.logs.splice(exoIndex, 1);
+        activeWorkout.exoIndex = Math.min(exoIndex, activeWorkout.logs.length - 1);
+        activeWorkout.coachNotice = { type: 'warning', text: `${skippedName} retiré de la séance du jour.` };
+        persistActiveWorkout();
+        if (activeWorkout.logs.every(l => l.sets.every(s => s.done))) {
+          openCardioFinisherGate();
+        } else {
+          renderWorkoutStep();
+        }
+      });
+    }
+
+    const undoSetBtn = document.getElementById('btn-undo-last-set');
+    if (undoSetBtn) {
+      undoSetBtn.addEventListener('click', () => {
+        for (let i = curLog.sets.length - 1; i >= 0; i--) {
+          if (curLog.sets[i].done) {
+            curLog.sets[i].done = false;
+            activeWorkout.coachNotice = { type: 'warning', text: `↩ Série ${i + 1} annulée — tu peux la refaire ou ajuster la charge.` };
+            persistActiveWorkout();
+            renderWorkoutStep();
+            return;
+          }
+        }
+      });
+    }
+
     document.getElementById('btn-toggle-tips').addEventListener('click', () => { activeWorkout.showTips = !activeWorkout.showTips; renderWorkoutStep(); });
     document.getElementById('btn-toggle-cfg').addEventListener('click', () => { activeWorkout.showConfig = !activeWorkout.showConfig; renderWorkoutStep(); });
     document.querySelectorAll('.var-switch-btn').forEach(btn => btn.addEventListener('click', () => switchWorkoutVariant(curLog, btn.dataset.varSwitch)));
@@ -2273,11 +2534,13 @@
     document.getElementById('btn-restcfg-minus').addEventListener('click', () => {
       curLog.restSec = Math.max(30, curLog.restSec - 15);
       saveExPref(curLog.exerciseId, { restSec: curLog.restSec });
+      persistActiveWorkout();
       renderWorkoutStep();
     });
     document.getElementById('btn-restcfg-plus').addEventListener('click', () => {
       curLog.restSec = Math.min(300, curLog.restSec + 15);
       saveExPref(curLog.exerciseId, { restSec: curLog.restSec });
+      persistActiveWorkout();
       renderWorkoutStep();
     });
 
@@ -2293,6 +2556,7 @@
       btn.addEventListener('click', () => {
         curLog.restSec = Number(btn.dataset.restPreset);
         saveExPref(curLog.exerciseId, { restSec: curLog.restSec });
+        persistActiveWorkout();
         renderWorkoutStep();
       });
     });
@@ -2301,33 +2565,36 @@
       document.getElementById('btn-set-w-minus').addEventListener('click', () => {
         curSet.weight = Math.max(0, +(curSet.weight - variant.stepKg).toFixed(1));
         if (activeSetIdx === 0) { curLog.startWeight = curSet.weight; recalculateRemainingSets(curLog); renderWorkoutStep(); }
-        else document.getElementById('active-w-val').textContent = curSet.weight;
+        else { document.getElementById('active-w-val').textContent = curSet.weight; persistActiveWorkout(); }
       });
       document.getElementById('btn-set-w-plus').addEventListener('click', () => {
         curSet.weight = +(curSet.weight + variant.stepKg).toFixed(1);
         if (activeSetIdx === 0) { curLog.startWeight = curSet.weight; recalculateRemainingSets(curLog); renderWorkoutStep(); }
-        else document.getElementById('active-w-val').textContent = curSet.weight;
+        else { document.getElementById('active-w-val').textContent = curSet.weight; persistActiveWorkout(); }
       });
       document.getElementById('btn-set-r-minus').addEventListener('click', () => {
         curSet.reps = Math.max(1, curSet.reps - 1);
         document.getElementById('active-r-val').textContent = curSet.reps;
+        persistActiveWorkout();
       });
       document.getElementById('btn-set-r-plus').addEventListener('click', () => {
         curSet.reps = Math.min(30, curSet.reps + 1);
         document.getElementById('active-r-val').textContent = curSet.reps;
+        persistActiveWorkout();
       });
       document.querySelectorAll('.rpe-btn').forEach(btn => {
-        btn.addEventListener('click', () => { curSet.rpe = btn.dataset.rpe; renderWorkoutStep(); });
+        btn.addEventListener('click', () => { curSet.rpe = btn.dataset.rpe; persistActiveWorkout(); renderWorkoutStep(); });
       });
     }
 
     document.querySelectorAll('.jump-exo-btn').forEach(btn => {
-      btn.addEventListener('click', () => { activeWorkout.exoIndex = Number(btn.dataset.jump); activeWorkout.coachNotice = null; renderWorkoutStep(); });
+      btn.addEventListener('click', () => { activeWorkout.exoIndex = Number(btn.dataset.jump); activeWorkout.coachNotice = null; persistActiveWorkout(); renderWorkoutStep(); });
     });
 
     document.getElementById('btn-quit-workout').addEventListener('click', () => {
       stopRestTimer();
       if (workoutElapsedInterval) clearInterval(workoutElapsedInterval);
+      persistActiveWorkout();
       activeWorkout = null;
       renderTodayView();
     });
@@ -2345,12 +2612,13 @@
 
     if (curLog.sets.every(s => s.done)) {
       const nextUndone = logs.findIndex(l => l.sets.some(s => !s.done));
-      if (nextUndone !== -1) { activeWorkout.exoIndex = nextUndone; activeWorkout.coachNotice = null; renderWorkoutStep(); }
+      if (nextUndone !== -1) { activeWorkout.exoIndex = nextUndone; activeWorkout.coachNotice = null; persistActiveWorkout(); renderWorkoutStep(); }
       else openCardioFinisherGate();
       return;
     }
 
     curSet.done = true;
+    persistActiveWorkout();
 
     let coachRestMsg = null;
     const hasNextSetSameExo = activeSetIdx < curLog.sets.length - 1;
@@ -3108,6 +3376,7 @@
     let strengthKcal = 0;
     const prs = [];
     const nextForecasts = [];
+    const exercisesSummary = [];
 
     if (session) {
       strengthDurationSec = Math.max(60, Math.floor((Date.now() - session.startedAt) / 1000));
@@ -3146,6 +3415,14 @@
         const doneSets = l.sets.filter(s => s.done);
         const lastSetsSummary = doneSets.length ? doneSets.map(s => `${s.weight}kg`).join(' → ') : '';
         const lastMaxWeight = doneSets.length ? Math.max(...doneSets.map(s => s.weight)) : 0;
+        if (doneSets.length > 0) {
+          exercisesSummary.push({
+            name: ex.name,
+            variant: variant.label,
+            sets: doneSets.length,
+            maxWeight: lastMaxWeight
+          });
+        }
         saveExPref(l.exerciseId, { variantId: l.variantId, mode: l.mode, restSec: l.restSec });
         saveVariantData(l.exerciseId, l.variantId, {
           startWeight: l.startWeight,
@@ -3165,10 +3442,15 @@
     const totalKcal = strengthKcal + cardioKcal;
     const totalDurationSec = strengthDurationSec + (cardioResult ? cardioResult.durationSec : 0);
 
-    markTodayActive();
-    appState.history.unshift({
+    const weekWorkouts = getActiveWeekPlan().filter(d => d.type === 'workout');
+    const weekDoneCount = weekWorkouts.filter(d => Boolean(appState.completedThisWeek[d.id])).length;
+    const weekComplete = Boolean(session) && weekDoneCount >= weekWorkouts.length;
+
+    const historyEntry = {
       id: 'h_' + Date.now(),
-      title: session ? session.plan.title : 'Cardio Brûle-Graisse',
+      timestamp: Date.now(),
+      planId: session ? session.plan.id : null,
+      title: session ? session.plan.title : (cardioResult ? cardioResult.label : 'Cardio Brûle-Graisse'),
       dayName: session ? session.plan.dayName : new Date().toLocaleDateString('fr-FR', { weekday: 'long' }),
       date: new Date().toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }),
       durationSec: totalDurationSec,
@@ -3178,14 +3460,16 @@
       cardioKcal,
       totalKcal,
       cardioLabel: cardioResult ? cardioResult.label : null,
-      prsCount: prs.length
-    });
+      exercisesSummary,
+      prsCount: prs.length,
+      weekBadge: session ? `Séance ${weekDoneCount}/${weekWorkouts.length} sem.` : 'Bonus FORGE'
+    };
+
+    markTodayActive();
+    clearActiveWorkoutDraft();
+    appState.history.unshift(historyEntry);
     if (appState.history.length > 60) appState.history.pop();
     saveState();
-
-    const weekWorkouts = getActiveWeekPlan().filter(d => d.type === 'workout');
-    const weekDoneCount = weekWorkouts.filter(d => Boolean(appState.completedThisWeek[d.id])).length;
-    const weekComplete = Boolean(session) && weekDoneCount >= weekWorkouts.length;
 
     soundCelebration(Boolean(cardioResult), weekComplete);
     activeWorkout = null;
@@ -3247,7 +3531,7 @@
             </div>
             ${strengthKcal > 0 && cardioKcal > 0 ? `
               <div class="text-xs muted" style="margin-top:6px;">
-                Muscu : <strong style="color:var(--fg);">${strengthKcal} kcal</strong> · Cardio : <strong class="text-success">+${cardioKcal} kcal</strong>
+                Muscu : <strong style="color:var(--fg);">${strengthKcal} kcal</strong> · Bonus : <strong class="text-success">+${cardioKcal} kcal</strong>
               </div>
             ` : ''}
             ${cardioResult ? `<div class="text-xs text-success" style="margin-top:4px; font-weight:700;">${cardioResult.label}</div>` : ''}
@@ -3258,6 +3542,11 @@
             <div class="subpanel" style="padding:10px 6px;"><div class="text-xs muted">Séries</div><div class="tabular" style="font-weight:900; font-size:15px;">${setsDone}</div></div>
             <div class="subpanel" style="padding:10px 6px;"><div class="text-xs muted">Volume</div><div class="tabular" style="font-weight:900; font-size:15px;">${volumeKg.toLocaleString('fr-FR')} kg</div></div>
           </div>
+
+          <button id="btn-share-story-card" type="button" class="btn btn-primary" style="background:linear-gradient(135deg, #e53935 0%, #c026d3 100%);">
+            <span>📸</span>
+            <span>Partager en Story Insta / WhatsApp</span>
+          </button>
         </section>
 
         ${prs.length > 0 ? `
@@ -3284,11 +3573,21 @@
           </section>
         ` : ''}
 
-        <button id="btn-summary-home" type="button" class="btn btn-primary">Retour à Aujourd’hui</button>
+        <div class="stack-sm">
+          <button id="btn-summary-home" type="button" class="btn btn-primary">Retour à Aujourd’hui</button>
+          <button id="btn-summary-undo-test" type="button" class="btn btn-secondary muted" style="padding:10px; font-size:12px;">
+            🗑️ C’était juste un test — annuler cette séance
+          </button>
+        </div>
       </div>
     `;
 
+    document.getElementById('btn-share-story-card').addEventListener('click', () => openStoryShareModal(historyEntry));
     document.getElementById('btn-summary-home').addEventListener('click', renderTodayView);
+    document.getElementById('btn-summary-undo-test').addEventListener('click', () => {
+      deleteHistoryEntry(historyEntry.id);
+      renderTodayView();
+    });
   }
 
   /* ============================================================
@@ -3490,15 +3789,19 @@
           ` : `
             <div class="stack-sm">
               ${appState.history.map(h => `
-                <div class="subpanel row-between">
-                  <div class="min-w-0">
-                    <div class="text-sm truncate" style="font-weight:800;">${h.title}</div>
+                <div class="subpanel row-between" style="gap:8px;">
+                  <div class="min-w-0" style="flex:1;">
+                    <div class="text-sm truncate" style="font-weight:800;">${escapeHtml(h.title)}</div>
                     <div class="text-xs muted">${h.date} · ${formatClock(h.durationSec)}${h.setsDone ? ` · ${h.setsDone} séries` : ''}</div>
-                    ${h.cardioLabel ? `<div class="text-xs text-success" style="font-weight:700; margin-top:2px;">+ ${h.cardioLabel}</div>` : ''}
+                    ${h.cardioLabel ? `<div class="text-xs text-success" style="font-weight:700; margin-top:2px;">+ ${escapeHtml(h.cardioLabel)}</div>` : ''}
                   </div>
                   <div style="text-align:right; flex-shrink:0;">
                     <div class="text-sm text-primary tabular" style="font-weight:900;">${h.totalKcal || 0} kcal</div>
                     ${h.volumeKg ? `<div class="text-xs muted tabular">${h.volumeKg.toLocaleString('fr-FR')} kg</div>` : ''}
+                  </div>
+                  <div style="display:flex; gap:4px; flex-shrink:0;">
+                    <button type="button" data-story-id="${h.id}" class="btn-ghost" style="padding:6px 7px;" title="Partager en Story Insta">📸</button>
+                    <button type="button" data-del-hist="${h.id}" class="btn-ghost muted" style="padding:6px 7px;" title="Supprimer cette séance">🗑️</button>
                   </div>
                 </div>
               `).join('')}
@@ -3519,6 +3822,18 @@
     document.getElementById('sim-w-plus').addEventListener('click', () => {
       saveVariantData(simExId, simPref.variantId, { startWeight: +(simPref.startWeight + simVar.stepKg).toFixed(1), nextSuggestedStart: null });
       renderStatsView();
+    });
+    document.querySelectorAll('[data-story-id]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const entry = appState.history.find(x => x.id === btn.dataset.storyId);
+        if (entry) openStoryShareModal(entry);
+      });
+    });
+    document.querySelectorAll('[data-del-hist]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        deleteHistoryEntry(btn.dataset.delHist);
+        renderStatsView();
+      });
     });
     const resetBtn = document.getElementById('btn-reset-week');
     if (resetBtn) resetBtn.addEventListener('click', () => { appState.completedThisWeek = {}; saveState(); renderStatsView(); });
@@ -3691,6 +4006,54 @@
           <div id="profile-saved-msg" class="coach-banner badge-success hidden" style="text-align:center;">Profil enregistré ✓</div>
         </section>
 
+        <!-- Waist Circumference Tracker (cm) -->
+        <section class="card card-compact stack-sm">
+          <div class="row-between">
+            <h2 class="h3">📏 Tour de taille (cm)</h2>
+            ${p.waistLogs.length >= 2 ? (() => {
+              const delta = +(p.waistLogs[0].cm - p.waistLogs[p.waistLogs.length - 1].cm).toFixed(1);
+              return `<span class="badge ${delta <= 0 ? 'badge-success' : 'badge-warning'} tabular">${delta > 0 ? '+' : ''}${delta} cm</span>`;
+            })() : `<span class="text-xs muted">Preuve de perte de gras</span>`}
+          </div>
+          <div style="display:flex; gap:8px;">
+            <input id="input-waist-cm" type="number" step="0.5" min="50" max="180" class="form-input tabular" value="${p.waistCm || ''}" placeholder="Ex. 92 cm (au nombril)" style="flex:1;" />
+            <button id="btn-log-waist" type="button" class="btn btn-primary" style="width:auto; padding:0 14px; font-size:12px;">+ Noter</button>
+          </div>
+          ${p.waistLogs.length > 0 ? `
+            <div class="stack-sm" style="gap:5px;">
+              ${p.waistLogs.slice(0, 4).map(w => `
+                <div class="set-row" style="padding:6px 10px;">
+                  <span>${w.date}</span>
+                  <strong class="tabular" style="color:var(--fg);">${w.cm} cm</strong>
+                </div>
+              `).join('')}
+            </div>
+          ` : `<div class="text-xs muted">Note ton tour de taille 1 fois/semaine : même quand la balance stagne, le ventre fond !</div>`}
+        </section>
+
+        <!-- Weekly Calendar Reminder (.ics) -->
+        <section class="card card-compact stack-sm">
+          <div class="row-between">
+            <h2 class="h3">📅 Rappel dans ton agenda</h2>
+            <span class="text-xs muted">${prog.schedule}</span>
+          </div>
+          <p class="text-xs muted" style="margin:0;">Ajoute tes séances de la semaine dans Google Agenda ou Calendrier iPhone avec un rappel 30 min avant.</p>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <input id="input-reminder-hour" type="time" class="form-input tabular" value="${escapeHtml(appState.reminderHour || '18:00')}" style="width:120px; flex-shrink:0;" />
+            <button id="btn-download-ics" type="button" class="btn btn-secondary" style="flex:1; padding:10px; font-size:12px;">📅 Ajouter à mon agenda</button>
+          </div>
+        </section>
+
+        <!-- Clean Reset of Test Sessions (Preserves Profile & Playlists) -->
+        <section class="card card-compact stack-sm" style="border-color:rgba(245,158,11,0.35);">
+          <h2 class="h3">🧹 Remettre à zéro les séances de test</h2>
+          <p class="text-xs muted" style="margin:0;">Efface l’historique, les coches de la semaine et les faux records — <strong>sans toucher</strong> à ton prénom, ton poids, ton programme ni tes playlists.</p>
+          <button id="btn-reset-tests" type="button" class="btn btn-secondary" style="padding:10px; font-size:12px; color:#fbbf24; border-color:rgba(245,158,11,0.4);">
+            🧹 Effacer les séances de test (repartir à 0)
+          </button>
+          <div id="reset-tests-msg" class="coach-banner badge-success hidden" style="text-align:center;">Données de test effacées ✓ Tu repars sur une base 100 % propre !</div>
+        </section>
+
         <!-- Data Backup / Restore (Switch Phone Safely) -->
         <section class="card card-compact stack-sm">
           <h2 class="h3">Sauvegarde & transfert de téléphone</h2>
@@ -3768,6 +4131,42 @@
       markTodayActive();
       saveState();
       renderProfileView();
+    });
+
+    document.getElementById('btn-log-waist').addEventListener('click', () => {
+      const cm = Number(document.getElementById('input-waist-cm').value);
+      if (!cm || cm < 45 || cm > 200) return;
+      appState.profile.waistCm = +cm.toFixed(1);
+      appState.profile.waistLogs.unshift({
+        date: new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }),
+        cm: +cm.toFixed(1)
+      });
+      if (appState.profile.waistLogs.length > 30) appState.profile.waistLogs.pop();
+      saveState();
+      soundSetDone();
+      renderProfileView();
+    });
+
+    document.getElementById('btn-download-ics').addEventListener('click', () => {
+      const hr = document.getElementById('input-reminder-hour').value || '18:00';
+      appState.reminderHour = hr;
+      saveState();
+      downloadCalendarIcs(hr);
+    });
+
+    let resetArmed = false;
+    document.getElementById('btn-reset-tests').addEventListener('click', (e) => {
+      if (!resetArmed) {
+        resetArmed = true;
+        e.currentTarget.textContent = '⚠️ Cliquer une 2e fois pour confirmer la remise à zéro';
+        e.currentTarget.style.borderColor = 'var(--primary)';
+        e.currentTarget.style.color = '#ff6b6b';
+        return;
+      }
+      resetTestSessions();
+      renderProfileView();
+      const rm = document.getElementById('reset-tests-msg');
+      if (rm) rm.classList.remove('hidden');
     });
 
     document.getElementById('btn-export-json').addEventListener('click', () => {
@@ -3904,6 +4303,316 @@
     });
 
     document.getElementById('btn-modal-start-abs').addEventListener('click', () => { closeDemoModal(); startAbsCircuit(true); });
+  }
+
+  function drawRoundRect(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  function generateForgeStoryCanvas(entry) {
+    const W = 1080;
+    const H = 1920;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    // Deep obsidian studio gradient
+    const bg = ctx.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, '#07090d');
+    bg.addColorStop(0.5, '#111620');
+    bg.addColorStop(1, '#080a0f');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle crimson ambient glow behind hero stats
+    const glow = ctx.createRadialGradient(W * 0.5, H * 0.34, 40, W * 0.5, H * 0.34, 620);
+    glow.addColorStop(0, 'rgba(229, 57, 53, 0.28)');
+    glow.addColorStop(0.55, 'rgba(229, 57, 53, 0.08)');
+    glow.addColorStop(1, 'rgba(229, 57, 53, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle grid texture
+    ctx.strokeStyle = 'rgba(255,255,255,0.03)';
+    ctx.lineWidth = 1;
+    for (let x = 90; x < W; x += 90) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    }
+    for (let y = 120; y < H; y += 120) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    }
+
+    // Top-left vector FORGE emblem
+    const lx = 86, ly = 110;
+    drawRoundRect(ctx, lx, ly, 108, 108, 26);
+    ctx.fillStyle = '#0e1117';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Slanted white F pillar
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(lx + 40, ly + 22);
+    ctx.lineTo(lx + 58, ly + 22);
+    ctx.lineTo(lx + 40, ly + 86);
+    ctx.lineTo(lx + 22, ly + 86);
+    ctx.closePath();
+    ctx.fill();
+    // Dual crimson F blades
+    ctx.fillStyle = '#e53935';
+    ctx.beginPath();
+    ctx.moveTo(lx + 58, ly + 22);
+    ctx.lineTo(lx + 88, ly + 22);
+    ctx.lineTo(lx + 80, ly + 39);
+    ctx.lineTo(lx + 53, ly + 39);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(lx + 51, ly + 49);
+    ctx.lineTo(lx + 75, ly + 49);
+    ctx.lineTo(lx + 68, ly + 65);
+    ctx.lineTo(lx + 46, ly + 65);
+    ctx.closePath();
+    ctx.fill();
+
+    // Brand text
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 50px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('FORGE', lx + 132, ly + 56);
+    ctx.fillStyle = '#9aa4b2';
+    ctx.font = '700 26px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(entry.weekBadge || 'SÉANCE VALIDÉE ✓', lx + 132, ly + 94);
+
+    // Date pill top-right
+    const dateTxt = (entry.date || '').toUpperCase();
+    ctx.font = '800 24px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    const dtW = Math.max(180, ctx.measureText(dateTxt).width + 52);
+    drawRoundRect(ctx, W - 86 - dtW, ly + 22, dtW, 56, 28);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#f3f5f8';
+    ctx.textAlign = 'center';
+    ctx.fillText(dateTxt, W - 86 - dtW / 2, ly + 59);
+    ctx.textAlign = 'left';
+
+    // Session Title + User Name
+    const nameStr = appState.profile.name ? `PAR ${appState.profile.name.toUpperCase()}  ·  ` : '';
+    ctx.fillStyle = '#ff5a57';
+    ctx.font = '800 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(`${nameStr}SÉANCE TERMINÉE 🔥`, 86, 315);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 64px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    const titleStr = (entry.title || 'Séance FORGE').slice(0, 28);
+    ctx.fillText(titleStr, 86, 392);
+
+    // Hero Calories Card
+    drawRoundRect(ctx, 86, 448, W - 172, 310, 40);
+    const heroGrad = ctx.createLinearGradient(86, 448, W - 86, 758);
+    heroGrad.addColorStop(0, 'rgba(229, 57, 53, 0.24)');
+    heroGrad.addColorStop(1, 'rgba(20, 24, 32, 0.92)');
+    ctx.fillStyle = heroGrad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(229, 57, 53, 0.55)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ff7b78';
+    ctx.font = '800 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('CALORIES DÉPENSÉES', W / 2, 520);
+
+    const kcalNumStr = `${entry.totalKcal || 0}`;
+    ctx.font = '900 132px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    const numW = ctx.measureText(kcalNumStr).width;
+    ctx.font = '800 48px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    const unitW = ctx.measureText('kcal').width;
+    const totalW = numW + 22 + unitW;
+    const startX = (W - totalW) / 2;
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 132px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(kcalNumStr, startX, 658);
+    ctx.fillStyle = '#9aa4b2';
+    ctx.font = '800 48px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('kcal', startX + numW + 22, 654);
+    ctx.textAlign = 'center';
+
+    if (entry.strengthKcal > 0 && entry.cardioKcal > 0) {
+      ctx.fillStyle = '#d1d5db';
+      ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText(`Muscu ${entry.strengthKcal} kcal   ·   Bonus +${entry.cardioKcal} kcal`, W / 2, 722);
+    } else if (entry.cardioLabel) {
+      ctx.fillStyle = '#4ade80';
+      ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText(entry.cardioLabel.slice(0, 44), W / 2, 722);
+    }
+
+    // 3 Metric Cards (Duration, Sets, Volume)
+    const durMin = Math.max(1, Math.round((entry.durationSec || 60) / 60));
+    const kpis = [
+      { label: '⏱️ DURÉE', val: `${durMin} min`, col: '#ffffff' },
+      { label: '🏋️ SÉRIES', val: `${entry.setsDone || 0}`, col: '#ffffff' },
+      { label: '⚡ VOLUME', val: entry.volumeKg ? `${entry.volumeKg.toLocaleString('fr-FR')} kg` : 'Cardio', col: '#4ade80' }
+    ];
+    const kpiW = (W - 172 - 40) / 3;
+    kpis.forEach((k, idx) => {
+      const kx = 86 + idx * (kpiW + 20);
+      drawRoundRect(ctx, kx, 796, kpiW, 178, 30);
+      ctx.fillStyle = 'rgba(20, 24, 32, 0.92)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#9aa4b2';
+      ctx.font = '800 24px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText(k.label, kx + kpiW / 2, 858);
+
+      ctx.fillStyle = k.col;
+      ctx.font = '900 44px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText(k.val, kx + kpiW / 2, 926);
+    });
+
+    // "CE QUE J'AI FAIT" Exercises Breakdown Card
+    ctx.textAlign = 'left';
+    drawRoundRect(ctx, 86, 1018, W - 172, 660, 36);
+    ctx.fillStyle = 'rgba(20, 24, 32, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#9aa4b2';
+    ctx.font = '800 26px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('CE QUE J’AI FAIT AUJOURD’HUI', 132, 1084);
+
+    const rows = [];
+    if (Array.isArray(entry.exercisesSummary) && entry.exercisesSummary.length > 0) {
+      entry.exercisesSummary.slice(0, 6).forEach(ex => {
+        rows.push({
+          title: ex.name,
+          sub: ex.maxWeight > 0 ? `${ex.sets} séries · pic ${ex.maxWeight} kg` : `${ex.sets} séries`,
+          accent: '#e53935'
+        });
+      });
+    } else if (entry.setsDone > 0) {
+      rows.push({ title: entry.title, sub: `${entry.setsDone} séries validées`, accent: '#e53935' });
+    }
+    if (entry.cardioLabel) {
+      rows.push({ title: entry.cardioLabel, sub: `+${entry.cardioKcal || entry.totalKcal} kcal brûlées`, accent: '#22c55e' });
+    }
+    if (entry.prsCount > 0) {
+      rows.push({ title: `${entry.prsCount} nouveau${entry.prsCount > 1 ? 'x' : ''} record${entry.prsCount > 1 ? 's' : ''} 1RM 🏆`, sub: 'Progression validée', accent: '#f59e0b' });
+    }
+
+    let ry = 1132;
+    const rowH = 74;
+    rows.slice(0, 7).forEach(r => {
+      drawRoundRect(ctx, 132, ry, W - 264, rowH - 10, 18);
+      ctx.fillStyle = 'rgba(255,255,255,0.045)';
+      ctx.fill();
+
+      drawRoundRect(ctx, 132, ry, 10, rowH - 10, 5);
+      ctx.fillStyle = r.accent;
+      ctx.fill();
+
+      ctx.fillStyle = '#f3f5f8';
+      ctx.font = '800 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText(r.title.slice(0, 32), 164, ry + 41);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#9aa4b2';
+      ctx.font = '700 24px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText(r.sub, W - 156, ry + 41);
+      ctx.textAlign = 'left';
+
+      ry += rowH;
+    });
+
+    // Footer Banner
+    ctx.textAlign = 'center';
+    drawRoundRect(ctx, 320, 1740, W - 640, 6, 3);
+    ctx.fillStyle = '#e53935';
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 32px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('FORGE  ·  COACH 3D', W / 2, 1810);
+    ctx.fillStyle = '#9aa4b2';
+    ctx.font = '600 24px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('Musculation · Cardio 15 % · Abdos 5 min', W / 2, 1852);
+
+    return canvas;
+  }
+
+  function openStoryShareModal(entry) {
+    const canvas = generateForgeStoryCanvas(entry);
+    const dataUrl = canvas.toDataURL('image/png');
+
+    modalExoNameEl.textContent = 'Story Insta / WhatsApp 📸';
+    modalExoMachineEl.textContent = 'Format vertical HD (1080 × 1920)';
+    modalExoBodyEl.innerHTML = `
+      <div style="display:flex; justify-content:center; background:#07090d; border-radius:16px; padding:10px; border:1px solid var(--border);">
+        <img src="${dataUrl}" alt="Carte Story FORGE" style="width:100%; max-width:255px; aspect-ratio:9/16; border-radius:14px; object-fit:contain; box-shadow:0 14px 36px rgba(0,0,0,0.6);" />
+      </div>
+      <div class="stack-sm">
+        <button id="btn-story-native-share" type="button" class="btn btn-primary" style="background:linear-gradient(135deg, #e53935 0%, #c026d3 100%);">
+          <span>📤</span>
+          <span>Partager sur Insta / WhatsApp</span>
+        </button>
+        <button id="btn-story-download" type="button" class="btn btn-secondary">
+          ⬇ Enregistrer l’image (PNG HD)
+        </button>
+        <div id="story-share-msg" class="coach-banner badge-success hidden" style="text-align:center;"></div>
+      </div>
+    `;
+    demoModalEl.classList.remove('hidden');
+
+    const triggerDownload = () => {
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `forge-story-${todayIsoKey()}.png`;
+      a.click();
+      const sm = document.getElementById('story-share-msg');
+      if (sm) {
+        sm.textContent = 'Image HD enregistrée ✓ Ouvre Instagram → Story → Galerie !';
+        sm.classList.remove('hidden');
+      }
+    };
+
+    document.getElementById('btn-story-download').addEventListener('click', triggerDownload);
+    document.getElementById('btn-story-native-share').addEventListener('click', async () => {
+      try {
+        const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+        const file = new File([blob], `forge-story-${todayIsoKey()}.png`, { type: 'image/png' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title: 'Ma séance FORGE 🔥',
+            text: `${entry.totalKcal || 0} kcal brûlées sur FORGE ! 💪🔥`
+          });
+          return;
+        }
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
+      triggerDownload();
+    });
   }
 
   function closeDemoModal() {
