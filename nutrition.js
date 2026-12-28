@@ -1,8 +1,8 @@
-/* FORGE — Module Nutrition complet v12 :
-   Menu 7j adaptable (Halal / Petit budget / Express / Sans lactose / Végé),
-   Budget hebdo & nombre de personnes (1–6), Rayon Boucherie Halal dédié,
-   Remplacement d'articles + prix promo manuel + recherche promos multi-enseignes,
-   Scanner Photo IA (Gemini Vision clé locale privée) & Code-barres Open Food Facts */
+/* FORGE — Module Nutrition complet v15 :
+   - Menu malin 7j calé sur le budget (15–20 ingrédients réutilisés, 0 gaspillage, œufs plafonnés à 1 boîte/sem)
+   - Courses en 3 vues : 🥬 Par rayon (Frais + Boucherie Halal) · 📦 Stock du Mois (en gros ÷4) · 🗺️ Par magasin le moins cher
+   - 📸 Scanner IA de tickets de caisse, étiquettes & captures Bonial/Carrefour -> 🗂️ Ma Base Prix Perso avec historique
+   - Comparateur tickets réels Open Prices France (filtré 100 % France) + Scanner repas Gemini Vision & Open Food Facts */
 window.FORGE_NUTRITION = (() => {
   'use strict';
 
@@ -17,19 +17,29 @@ window.FORGE_NUTRITION = (() => {
     { dayIndex: 0, short: 'Dim', full: 'Dimanche' }
   ];
 
-  // Ephemeral UI state for the Nutrition tab
+  // Ephemeral UI state
   let activeSubTab = 'plan'; // 'plan' | 'grocery' | 'scanner'
+  let groceryView = 'aisle'; // 'aisle' | 'monthly' | 'store'
   let selectedDayIndex = new Date().getDay();
   const expandedMeals = new Set();
   let activeGroceryPanel = null; // { key: string, mode: 'swap' | 'promo' }
-  let promoCatalogOpen = false;
+  let priceScannerOpen = false;
+  let priceBookOpen = false;
   let lastBudgetToast = '';
   let keyPanelOpen = false;
   let showKeyPlain = false;
-  const livePriceCache = {}; // { [opTag]: { items: [...], fetchedAt, error? } }
-  const livePriceLoading = {}; // { [opTag]: boolean }
 
-  // Scanner ephemeral state
+  // Live Open Prices France cache
+  const livePriceCache = {}; // { [opTag]: { items: [...], fetchedAt, error? } }
+  const livePriceLoading = {};
+  let compareAllBusy = false;
+
+  // Price / Receipt / Bonial screenshot OCR state
+  let receiptBusy = false;
+  let receiptError = '';
+  let receiptResult = null; // { previewUrl, sizeKb, store, date, items: [{ checked, name, matchedIngredient, packLabel, price, promo, promoNote, validUntil }] }
+
+  // Meal Photo & Open Food Facts scanner state
   let photoAnalysis = null;
   let photoBusy = false;
   let photoError = '';
@@ -44,9 +54,10 @@ window.FORGE_NUTRITION = (() => {
   function getMealsDb() {
     return window.FORGE_MEALS || {
       AISLES: [], SLOTS: [], MEALS: [],
-      INGREDIENT_PRICES: {}, INGREDIENT_SWAPS: {}, PROMO_STORES: [],
+      INGREDIENT_PRICES: {}, INGREDIENT_SWAPS: {}, MONTHLY_BULK: {},
+      FRENCH_STORES: [], DEFAULT_STORE_BY_AISLE: {},
       estimateIngredientPrice: () => 0,
-      computePackPurchase: (name, qty, unit) => ({ packs: 1, buyLabel: `${qty} ${unit}`, packPrice: 0, totalPrice: 0, pantry: false, opTag: null, bonialSlug: name })
+      computePackPurchase: (name, qty, unit) => ({ packs: 1, buyLabel: `${qty} ${unit}`, packPrice: 0, totalPrice: 0, pantry: false, opTag: null })
     };
   }
 
@@ -63,6 +74,14 @@ window.FORGE_NUTRITION = (() => {
   function formatEuro(val) {
     const num = Math.max(0, Number(val) || 0);
     return `${num.toFixed(2).replace('.', ',')} €`;
+  }
+
+  function normKey(str) {
+    return String(str || '')
+      .toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
   }
 
   function isoDateForDayIndex(dayIdx) {
@@ -86,6 +105,14 @@ window.FORGE_NUTRITION = (() => {
     } catch (e) {}
   }
 
+  /* ============================================================
+     SMART BUDGET-COHERENT WEEKLY PLANNER (0 GASPILLAGE, ŒUFS PLAFONNÉS)
+     ============================================================ */
+  function countMealEggs(meal) {
+    if (!meal || !Array.isArray(meal.ingredients)) return 0;
+    return meal.ingredients.reduce((sum, ing) => sum + (ing.name === 'Œufs' ? Number(ing.qty) || 0 : 0), 0);
+  }
+
   function filterMeals(slotId, filters) {
     const { MEALS } = getMealsDb();
     const bySlot = MEALS.filter(m => m.slot === slotId);
@@ -107,24 +134,90 @@ window.FORGE_NUTRITION = (() => {
     return relaxed.length > 0 ? relaxed : bySlot;
   }
 
-  function generateWeekPlan(filters, previousPlan = null) {
+  function pickCompactAnchors(pool, count, avoidIds, maxEggMeals, usedIngredients, budgetTight, filters) {
+    const chosen = [];
+    let eggMeals = 0;
+    const remaining = [...pool];
+    const preferClassic = !filters.veg && !filters.dairyFree;
+
+    const specialtyPenalty = m => {
+      if (!preferClassic) return 0;
+      const hasSpecialty = m.ingredients.some(i => /tofu|soja|chia/i.test(i.name));
+      return hasSpecialty ? 2.4 : 0;
+    };
+
+    while (chosen.length < count && remaining.length > 0) {
+      remaining.sort((a, b) => {
+        const aEggs = countMealEggs(a) > 0;
+        const bEggs = countMealEggs(b) > 0;
+        if (aEggs && eggMeals >= maxEggMeals && !(bEggs && eggMeals >= maxEggMeals)) return 1;
+        if (bEggs && eggMeals >= maxEggMeals && !(aEggs && eggMeals >= maxEggMeals)) return -1;
+
+        const overlap = m => m.ingredients.filter(ing => usedIngredients.has(ing.name)).length;
+        const aScore = (budgetTight ? a.estCost * 1.4 : a.estCost * 0.4) + specialtyPenalty(a) - overlap(a) * 0.55 + (avoidIds.has(a.id) ? 0.45 : 0) + Math.random() * 0.35;
+        const bScore = (budgetTight ? b.estCost * 1.4 : b.estCost * 0.4) + specialtyPenalty(b) - overlap(b) * 0.55 + (avoidIds.has(b.id) ? 0.45 : 0) + Math.random() * 0.35;
+        return aScore - bScore;
+      });
+      const pick = remaining.shift();
+      if (!pick) break;
+      const hasEggs = countMealEggs(pick) > 0;
+      if (hasEggs && eggMeals >= maxEggMeals && chosen.length > 0) continue;
+      chosen.push(pick);
+      if (hasEggs) eggMeals++;
+      pick.ingredients.forEach(ing => usedIngredients.add(ing.name));
+    }
+    return chosen;
+  }
+
+  function generateWeekPlan(filters, previousPlan = null, weeklyBudget = 70, householdSize = 2) {
     const { SLOTS } = getMealsDb();
+    const perPersBudget = weeklyBudget / Math.max(1, householdSize);
+    const budgetTight = Boolean(filters.budget) || perPersBudget <= 42;
+    const effectiveFilters = { ...filters, budget: budgetTight };
+
+    const prevIds = new Set();
+    if (previousPlan) {
+      Object.values(previousPlan).forEach(day => {
+        Object.values(day || {}).forEach(id => prevIds.add(id));
+      });
+    }
+
+    // Shared-ingredient compact menu: 2 breakfasts, 2-3 lunches, 2 snacks, 2-3 dinners -> ~15-19 items, fits ~60-70€/wk for 2!
+    const usedIngredients = new Set();
+    const anchors = {
+      breakfast: pickCompactAnchors(filterMeals('breakfast', effectiveFilters), 2, prevIds, 1, usedIngredients, budgetTight, filters),
+      lunch: pickCompactAnchors(filterMeals('lunch', effectiveFilters), budgetTight ? 2 : 3, prevIds, 0, usedIngredients, budgetTight, filters),
+      snack: pickCompactAnchors(filterMeals('snack', effectiveFilters), 2, prevIds, 0, usedIngredients, budgetTight, filters),
+      dinner: pickCompactAnchors(filterMeals('dinner', effectiveFilters), budgetTight ? 2 : 3, prevIds, 0, usedIngredients, budgetTight, filters)
+    };
+
+    // Keep total eggs <= 1 boîte de 12 (1 pers.) ou <= 1 boîte de 18 (2 pers.)!
+    const MAX_BASE_EGGS_PER_WEEK = householdSize >= 2 ? 7 : 10;
+    let weekEggs = 0;
     const plan = {};
     const lastPickedBySlot = {};
 
-    WEEK_ORDER.forEach(({ dayIndex }) => {
+    WEEK_ORDER.forEach(({ dayIndex }, dPos) => {
       plan[dayIndex] = {};
       SLOTS.forEach(slot => {
-        const pool = filterMeals(slot.id, filters);
-        if (!pool.length) return;
-        const prevSameDay = previousPlan && previousPlan[dayIndex] ? previousPlan[dayIndex][slot.id] : null;
-        const lastPicked = lastPickedBySlot[slot.id];
-        let candidates = pool.filter(m => m.id !== lastPicked && m.id !== prevSameDay);
-        if (!candidates.length) candidates = pool.filter(m => m.id !== lastPicked);
-        if (!candidates.length) candidates = pool;
-        const pick = candidates[Math.floor(Math.random() * candidates.length)];
+        const list = anchors[slot.id] || filterMeals(slot.id, effectiveFilters);
+        if (!list.length) return;
+        const lastId = lastPickedBySlot[slot.id];
+
+        const fitsEggs = m => {
+          const e = countMealEggs(m);
+          return e === 0 || (weekEggs + e <= MAX_BASE_EGGS_PER_WEEK);
+        };
+
+        let candidates = list.filter(m => m.id !== lastId && fitsEggs(m));
+        if (!candidates.length) candidates = list.filter(fitsEggs);
+        if (!candidates.length) candidates = list.filter(m => m.id !== lastId);
+        if (!candidates.length) candidates = list;
+
+        const pick = candidates[dPos % candidates.length];
         plan[dayIndex][slot.id] = pick.id;
         lastPickedBySlot[slot.id] = pick.id;
+        weekEggs += countMealEggs(pick);
       });
     });
     return plan;
@@ -136,28 +229,164 @@ window.FORGE_NUTRITION = (() => {
     }
     const n = appState.nutrition;
     if (!n.filters || typeof n.filters !== 'object') {
-      n.filters = { halal: true, budget: false, fast: false, dairyFree: false, veg: false };
+      n.filters = { halal: true, budget: true, fast: false, dairyFree: false, veg: false };
     }
     if (typeof n.filters.halal !== 'boolean') n.filters.halal = true;
-    if (typeof n.filters.budget !== 'boolean') n.filters.budget = false;
+    if (typeof n.filters.budget !== 'boolean') n.filters.budget = true;
     if (typeof n.filters.fast !== 'boolean') n.filters.fast = false;
     if (typeof n.filters.dairyFree !== 'boolean') n.filters.dairyFree = false;
     if (typeof n.filters.veg !== 'boolean') n.filters.veg = false;
-    if (!n.weekPlan || typeof n.weekPlan !== 'object' || Object.keys(n.weekPlan).length < 7) {
-      n.weekPlan = generateWeekPlan(n.filters);
-    }
+
+    if (typeof n.householdSize !== 'number' || n.householdSize < 1 || n.householdSize > 6) n.householdSize = 2;
+    if (typeof n.weeklyBudget !== 'number' || n.weeklyBudget < 20) n.weeklyBudget = 70;
     if (!n.eatenByDate || typeof n.eatenByDate !== 'object') n.eatenByDate = {};
     if (!n.groceryChecked || typeof n.groceryChecked !== 'object') n.groceryChecked = {};
     if (!n.grocerySwaps || typeof n.grocerySwaps !== 'object') n.grocerySwaps = {};
     if (!n.pantryOwned || typeof n.pantryOwned !== 'object') n.pantryOwned = {};
+    if (!n.monthlyStockOwned || typeof n.monthlyStockOwned !== 'object') n.monthlyStockOwned = {};
+    if (!n.priceBook || typeof n.priceBook !== 'object') n.priceBook = {};
     if (n.groceryScope !== 'week' && n.groceryScope !== '3days') n.groceryScope = 'week';
-    if (typeof n.householdSize !== 'number' || n.householdSize < 1 || n.householdSize > 6) n.householdSize = 1;
-    if (typeof n.weeklyBudget !== 'number' || n.weeklyBudget < 15) n.weeklyBudget = 65;
-    if (!Array.isArray(n.preferredStores) || !n.preferredStores.length) {
-      n.preferredStores = ['bonial', 'leclerc', 'carrefour', 'lidl'];
-    }
     if (!n.geminiModel) n.geminiModel = 'gemini-3.5-flash-lite';
+
+    // Upgrade older bloated menus (45+ items, 50 eggs) ONCE to the new smart budget menu (v3)
+    if (!n.weekPlan || typeof n.weekPlan !== 'object' || Object.keys(n.weekPlan).length < 7 || (n.planVersion || 1) < 3) {
+      n.weekPlan = generateWeekPlan(n.filters, null, n.weeklyBudget, n.householdSize);
+      n.grocerySwaps = {};
+      n.planVersion = 3;
+    }
     return n;
+  }
+
+  /* ============================================================
+     PERSONAL PRICE BOOK (HISTORIQUE + MEILLEUR MAGASIN)
+     ============================================================ */
+  function recordUserPrice(n, { name, store, price, packLabel = '', date = '', promo = false, promoNote = '', validUntil = '' }) {
+    const cleanName = String(name || '').trim();
+    const numPrice = Number(String(price).replace(',', '.'));
+    if (!cleanName || Number.isNaN(numPrice) || numPrice <= 0) return null;
+    const key = normKey(cleanName);
+    if (!n.priceBook[key]) {
+      n.priceBook[key] = { displayName: cleanName, entries: [] };
+    }
+    const bucket = n.priceBook[key];
+    bucket.displayName = cleanName;
+    const entry = {
+      id: `pb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      store: String(store || 'Supermarché').trim(),
+      price: +numPrice.toFixed(2),
+      packLabel: String(packLabel || '').trim(),
+      date: date || new Date().toISOString().slice(0, 10),
+      promo: Boolean(promo),
+      promoNote: String(promoNote || '').trim(),
+      validUntil: String(validUntil || '').trim()
+    };
+    bucket.entries.unshift(entry);
+    bucket.entries = bucket.entries.slice(0, 12);
+    return entry;
+  }
+
+  function getPriceBookInfo(n, itemName) {
+    const key = normKey(itemName);
+    const bucket = (n.priceBook || {})[key];
+    if (!bucket || !Array.isArray(bucket.entries) || !bucket.entries.length) return null;
+    const entries = bucket.entries;
+    const latest = entries[0];
+    let cheapest = entries[0];
+    entries.forEach(e => {
+      if (e.price < cheapest.price) cheapest = e;
+    });
+    const prev = entries.length > 1 ? entries[1] : null;
+    const diff = prev ? +(latest.price - prev.price).toFixed(2) : 0;
+    return { latest, cheapest, prev, diff, count: entries.length, entries };
+  }
+
+  function getAllPriceBookItems(n) {
+    return Object.entries(n.priceBook || {})
+      .map(([key, b]) => {
+        const info = getPriceBookInfo(n, b.displayName);
+        return info ? { key, name: b.displayName, ...info } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => (b.latest.date || '').localeCompare(a.latest.date || ''));
+  }
+
+  function matchIngredientName(rawName) {
+    const { INGREDIENT_PRICES } = getMealsDb();
+    const names = Object.keys(INGREDIENT_PRICES);
+    const q = normKey(rawName);
+    if (!q) return '';
+    // Exact or strong keyword matches
+    const RULES = [
+      [/oeuf|egg/, 'Œufs'],
+      [/poulet|filet.*volaille|aiguillette/, 'Escalope de poulet'],
+      [/cuisse.*poulet/, 'Cuisses de poulet désossées (Halal)'],
+      [/escalope.*dinde|filet.*dinde/, 'Escalope de dinde'],
+      [/blanc.*dinde|tranche.*dinde/, 'Blanc de dinde (tranches)'],
+      [/steak.*5|hache.*5/, 'Steak haché 5% MG'],
+      [/steak|boeuf.*hache|viande.*hache/, 'Steak haché 10% MG (Halal)'],
+      [/saumon/, 'Pavé de saumon'],
+      [/cabillaud/, 'Dos de cabillaud'],
+      [/colin|lieu/, 'Colin d’Alaska surgelé'],
+      [/thon/, 'Thon au naturel (boîte)'],
+      [/maquereau/, 'Filet de maquereau (boîte)'],
+      [/sardine/, 'Sardines au naturel (boîte)'],
+      [/crevette/, 'Crevettes décortiquées'],
+      [/skyr/, 'Skyr nature 0%'],
+      [/fromage.*blanc/, 'Fromage blanc 0%'],
+      [/cottage/, 'Cottage cheese'],
+      [/yaourt.*soja/, 'Yaourt soja nature'],
+      [/yaourt/, 'Yaourt nature 0%'],
+      [/flocon.*avoine|avoine/, 'Flocons d’avoine'],
+      [/muesli/, 'Muesli sans sucre ajouté'],
+      [/riz.*basmati/, 'Riz basmati (cru)'],
+      [/riz/, 'Riz long blanc (cru)'],
+      [/pate|spaghetti|fusilli|penne/, 'Pâtes complètes (crues)'],
+      [/semoule|couscous/, 'Semoule complète (crue)'],
+      [/quinoa/, 'Quinoa (cru)'],
+      [/lentille.*corail/, 'Lentilles corail (crues)'],
+      [/lentille/, 'Lentilles vertes (boîte)'],
+      [/pois.*chiche/, 'Pois chiches cuits'],
+      [/haricot.*rouge/, 'Haricots rouges cuits'],
+      [/haricot.*vert/, 'Haricots verts'],
+      [/pain.*mie/, 'Pain de mie complet'],
+      [/pain/, 'Pain complet'],
+      [/tortilla|wrap/, 'Tortilla blé complet'],
+      [/galette.*riz/, 'Galettes de riz complet'],
+      [/huile.*olive/, 'Huile d’olive'],
+      [/huile.*colza/, 'Huile de colza'],
+      [/miel/, 'Miel'],
+      [/beurre.*cacahuete|peanut/, 'Beurre de cacahuète 100%'],
+      [/amande/, 'Amandes nature'],
+      [/cacahuete/, 'Cacahuètes nature non salées'],
+      [/noix/, 'Noix (cerneaux)'],
+      [/cacao/, 'Cacao en poudre non sucré'],
+      [/chia/, 'Graines de chia'],
+      [/banane/, 'Banane'],
+      [/pomme.*terre/, 'Pommes de terre'],
+      [/patate.*douce/, 'Patate douce'],
+      [/pomme/, 'Pomme'],
+      [/avocat/, 'Avocat'],
+      [/brocoli/, 'Brocolis'],
+      [/courgette/, 'Courgette'],
+      [/carotte/, 'Carottes'],
+      [/tomate.*cerise/, 'Tomates cerises'],
+      [/coulis|sauce.*tomate/, 'Coulis de tomate'],
+      [/tomate|salade/, 'Salade verte & tomates'],
+      [/poivron/, 'Poivron'],
+      [/oignon/, 'Oignon'],
+      [/epinard/, 'Épinards frais'],
+      [/fruit.*rouge|framboise|myrtille/, 'Fruits rouges (frais ou surgelés)'],
+      [/ratatouille/, 'Ratatouille (légumes cuisinés)'],
+      [/coco/, 'Lait de coco léger'],
+      [/mais/, 'Maïs doux'],
+      [/concombre/, 'Concombre'],
+      [/clementine|orange|mandarine/, 'Clémentines ou orange']
+    ];
+    for (const [rx, target] of RULES) {
+      if (rx.test(q) && INGREDIENT_PRICES[target]) return target;
+    }
+    const exact = names.find(nm => normKey(nm) === q);
+    return exact || '';
   }
 
   function getDayLog(n, dateIso) {
@@ -255,26 +484,23 @@ window.FORGE_NUTRITION = (() => {
     const todayIso = ctx.todayIsoKey();
     const consumed = computeDayConsumed(n, todayDow, todayIso, targets.scaleFactor);
     const daily = ctx.getTodayDailyLog();
-    if (consumed.p >= Math.round(targets.proteinG * 0.85)) {
-      daily.protein = true;
-    }
-    if (consumed.kcal >= 1000 && consumed.kcal <= targets.targetKcal + 120) {
-      daily.deficit = true;
-    }
+    if (consumed.p >= Math.round(targets.proteinG * 0.85)) daily.protein = true;
+    if (consumed.kcal >= 1000 && consumed.kcal <= targets.targetKcal + 120) daily.deficit = true;
   }
 
+  /* ============================================================
+     GROCERY ENGINE : ZERO DUPLICATES + STOCK DU MOIS + BASE PRIX + MAGASIN
+     ============================================================ */
   function buildGroceryList(n, scaleFactor) {
-    const { AISLES, SLOTS, computePackPurchase } = getMealsDb();
+    const { AISLES, SLOTS, MONTHLY_BULK, DEFAULT_STORE_BY_AISLE, computePackPurchase } = getMealsDb();
     const todayDow = new Date().getDay();
-    const persons = Math.max(1, Math.min(6, Number(n.householdSize) || 1));
-    let dayIndices;
-    if (n.groceryScope === '3days') {
-      dayIndices = [0, 1, 2].map(offset => (todayDow + offset) % 7);
-    } else {
-      dayIndices = WEEK_ORDER.map(d => d.dayIndex);
-    }
+    const persons = Math.max(1, Math.min(6, Number(n.householdSize) || 2));
+    const dayIndices = n.groceryScope === '3days'
+      ? [0, 1, 2].map(offset => (todayDow + offset) % 7)
+      : WEEK_ORDER.map(d => d.dayIndex);
 
-    const map = new Map();
+    // Step 1: Collect raw ingredients by original key, then resolve swaps & MERGE duplicates!
+    const rawMap = new Map();
     dayIndices.forEach(dIdx => {
       const dayPlan = n.weekPlan[dIdx] || {};
       SLOTS.forEach(slot => {
@@ -283,24 +509,42 @@ window.FORGE_NUTRITION = (() => {
         scaled.ingredients.forEach(ing => {
           const normUnit = ing.unit === 'pièces' ? 'pièce' : ing.unit;
           const origKey = `${ing.aisle}::${ing.name.toLowerCase()}::${normUnit}`;
-          if (!map.has(origKey)) {
-            map.set(origKey, {
-              key: origKey,
-              origName: ing.name,
-              name: ing.name,
-              unit: normUnit,
-              origAisle: ing.aisle,
-              aisle: ing.aisle,
-              qty: 0,
-              swapped: false,
-              customPrice: null,
-              storeLabel: ''
-            });
+          if (!rawMap.has(origKey)) {
+            rawMap.set(origKey, { origKey, origName: ing.name, unit: normUnit, origAisle: ing.aisle, qty: 0 });
           }
-          map.get(origKey).qty += ing.scaledQty * persons;
+          rawMap.get(origKey).qty += ing.scaledQty * persons;
         });
       });
     });
+
+    // Step 2: Merge swapped items that share the SAME final (aisle, name, unit) -> ZERO duplicate rows!
+    const mergedMap = new Map();
+    for (const raw of rawMap.values()) {
+      const swap = (n.grocerySwaps || {})[raw.origKey];
+      const finalName = (swap && swap.name) ? swap.name : raw.origName;
+      const finalAisle = (swap && swap.aisle) ? swap.aisle : raw.origAisle;
+      const mergeId = `${finalAisle}::${normKey(finalName)}::${raw.unit}`;
+      if (!mergedMap.has(mergeId)) {
+        mergedMap.set(mergeId, {
+          key: raw.origKey,
+          origKeys: [raw.origKey],
+          origName: raw.origName,
+          name: finalName,
+          unit: raw.unit,
+          origAisle: raw.origAisle,
+          aisle: finalAisle,
+          qty: 0,
+          swapped: Boolean(swap && swap.name && swap.name !== raw.origName),
+          customPrice: (swap && typeof swap.customPrice === 'number') ? swap.customPrice : null,
+          storeLabel: (swap && swap.storeLabel) ? String(swap.storeLabel) : ''
+        });
+      } else {
+        const ex = mergedMap.get(mergeId);
+        ex.origKeys.push(raw.origKey);
+        if (swap && swap.name && swap.name !== raw.origName) ex.swapped = true;
+      }
+      mergedMap.get(mergeId).qty += raw.qty;
+    }
 
     const groups = AISLES.map(a => ({
       ...a,
@@ -310,48 +554,84 @@ window.FORGE_NUTRITION = (() => {
     }));
     const groupById = Object.fromEntries(groups.map(g => [g.id, g]));
 
-    let grandTotal = 0;
+    const monthlyItems = [];
+    let freshTotal = 0;
+    let monthlyTotalFull = 0;
+    let monthlyAmortizedWeek = 0;
     let origGrandTotal = 0;
     let pantrySaved = 0;
     let pantryCount = 0;
     let ownedPantryCount = 0;
 
-    for (const item of map.values()) {
+    for (const item of mergedMap.values()) {
       item.qty = Math.round(item.qty * 2) / 2;
       const origPack = computePackPurchase(item.origName, item.qty, item.unit);
-      item.origPrice = origPack.totalPrice;
-
-      const swap = (n.grocerySwaps || {})[item.key];
-      if (swap) {
-        if (swap.name && swap.name !== item.origName) {
-          item.name = swap.name;
-          item.swapped = true;
-        }
-        if (swap.aisle && groupById[swap.aisle]) {
-          item.aisle = swap.aisle;
-        }
-        if (swap.storeLabel) {
-          item.storeLabel = String(swap.storeLabel);
-        }
-      }
-
       const activePack = computePackPurchase(item.name, item.qty, item.unit);
+      item.origPrice = origPack.totalPrice;
       item.packs = activePack.packs;
       item.buyLabel = activePack.buyLabel;
       item.packPrice = activePack.packPrice;
       item.pantry = activePack.pantry;
       item.opTag = activePack.opTag || origPack.opTag;
-      item.bonialSlug = activePack.bonialSlug || origPack.bonialSlug;
-      item.owned = Boolean((n.pantryOwned || {})[item.key]);
+      item.owned = item.origKeys.some(k => Boolean((n.pantryOwned || {})[k]));
+
+      // Check Personal Price Book first, then live Open Prices France cache, then default store
+      const pbInfo = getPriceBookInfo(n, item.name);
+      const liveInfo = item.opTag && livePriceCache[item.opTag] && livePriceCache[item.opTag].items && livePriceCache[item.opTag].items[0]
+        ? livePriceCache[item.opTag].items[0]
+        : null;
+
+      item.priceBook = pbInfo;
+      item.priceSource = 'est';
+      let rawPrice = activePack.totalPrice;
+      let recommendedStore = DEFAULT_STORE_BY_AISLE[item.aisle] || 'Lidl';
+
+      if (item.customPrice !== null && !Number.isNaN(item.customPrice)) {
+        rawPrice = +item.customPrice.toFixed(2);
+        item.priceSource = 'custom';
+        if (item.storeLabel) recommendedStore = item.storeLabel;
+      } else if (pbInfo) {
+        // Use user's cheapest recorded real price!
+        rawPrice = +(pbInfo.cheapest.price * item.packs).toFixed(2);
+        item.priceSource = 'pricebook';
+        recommendedStore = pbInfo.cheapest.store;
+        item.storeLabel = pbInfo.cheapest.store;
+      } else if (liveInfo) {
+        recommendedStore = liveInfo.storeShort || liveInfo.store;
+        item.liveBest = liveInfo;
+      }
+      item.recommendedStore = recommendedStore;
+
+      // Monthly bulk item?
+      const bulkDef = MONTHLY_BULK[item.name];
+      item.isMonthlyBulk = Boolean(bulkDef);
+      if (bulkDef) {
+        const monthlyQty = item.qty * 4;
+        const bulkPacks = Math.max(1, Math.round(monthlyQty / bulkDef.size));
+        const bulkTotal = +(bulkPacks * bulkDef.price).toFixed(2);
+        const monthlyOwned = Boolean((n.monthlyStockOwned || {})[item.key]);
+        const weekShare = monthlyOwned ? 0 : +(bulkTotal / 4).toFixed(2);
+        monthlyItems.push({
+          key: item.key,
+          name: item.name,
+          aisle: item.aisle,
+          bulkPacks,
+          bulkLabel: bulkPacks === 1 ? bulkDef.label : `${bulkPacks} × ${bulkDef.label}`,
+          monthlyNeed: formatQty(monthlyQty, item.unit),
+          bulkTotal,
+          weekShare,
+          store: (pbInfo ? pbInfo.cheapest.store : bulkDef.store),
+          tip: bulkDef.tip,
+          owned: monthlyOwned
+        });
+        if (!monthlyOwned) {
+          monthlyTotalFull += bulkTotal;
+          monthlyAmortizedWeek += weekShare;
+        }
+      }
 
       if (item.pantry) pantryCount++;
       if (item.owned) ownedPantryCount++;
-
-      let rawPrice = activePack.totalPrice;
-      if (swap && typeof swap.customPrice === 'number' && !Number.isNaN(swap.customPrice) && swap.customPrice >= 0) {
-        item.customPrice = +swap.customPrice.toFixed(2);
-        rawPrice = item.customPrice;
-      }
 
       item.rawPrice = rawPrice;
       if (item.owned) {
@@ -360,7 +640,15 @@ window.FORGE_NUTRITION = (() => {
       } else {
         item.price = rawPrice;
         origGrandTotal += item.origPrice;
-        grandTotal += item.price;
+        // For weekly register estimate: if it's a monthly bulk item & user uses monthly stock, show amortized share in total; else fresh full price
+        if (bulkDef) {
+          const mOwned = Boolean((n.monthlyStockOwned || {})[item.key]);
+          if (!mOwned) {
+            // Counted in monthlyAmortizedWeek
+          }
+        } else {
+          freshTotal += item.price;
+        }
       }
 
       const grp = groupById[item.aisle] || groups[groups.length - 1];
@@ -372,12 +660,36 @@ window.FORGE_NUTRITION = (() => {
 
     groups.forEach(g => g.items.sort((a, b) => Number(a.owned) - Number(b.owned) || b.price - a.price || a.name.localeCompare(b.name, 'fr')));
     const nonEmpty = groups.filter(g => g.items.length > 0);
-    nonEmpty.totalCost = +grandTotal.toFixed(2);
+
+    // Group by cheapest store for "🗺️ Par magasin" view
+    const storeMap = new Map();
+    nonEmpty.forEach(g => {
+      g.items.forEach(it => {
+        if (it.owned) return;
+        const st = it.recommendedStore || 'Lidl';
+        if (!storeMap.has(st)) storeMap.set(st, { store: st, items: [], subtotal: 0 });
+        const bucket = storeMap.get(st);
+        bucket.items.push(it);
+        bucket.subtotal = +(bucket.subtotal + it.price).toFixed(2);
+      });
+    });
+    const byStore = [...storeMap.values()].sort((a, b) => b.subtotal - a.subtotal);
+
+    const effectiveWeeklyCost = +(freshTotal + monthlyAmortizedWeek).toFixed(2);
+    const fullRegisterIfAllBoughtToday = +(nonEmpty.reduce((s, g) => s + g.subtotal, 0)).toFixed(2);
+
+    nonEmpty.freshTotal = +freshTotal.toFixed(2);
+    nonEmpty.monthlyTotalFull = +monthlyTotalFull.toFixed(2);
+    nonEmpty.monthlyAmortizedWeek = +monthlyAmortizedWeek.toFixed(2);
+    nonEmpty.totalCost = effectiveWeeklyCost;
+    nonEmpty.fullRegisterToday = fullRegisterIfAllBoughtToday;
     nonEmpty.origTotalCost = +origGrandTotal.toFixed(2);
-    nonEmpty.savings = +Math.max(0, origGrandTotal - grandTotal).toFixed(2);
+    nonEmpty.savings = +Math.max(0, origGrandTotal - fullRegisterIfAllBoughtToday).toFixed(2);
     nonEmpty.pantrySaved = +pantrySaved.toFixed(2);
     nonEmpty.pantryCount = pantryCount;
     nonEmpty.ownedPantryCount = ownedPantryCount;
+    nonEmpty.monthlyItems = monthlyItems.sort((a, b) => Number(a.owned) - Number(b.owned) || b.bulkTotal - a.bulkTotal);
+    nonEmpty.byStore = byStore;
     nonEmpty.persons = persons;
     return nonEmpty;
   }
@@ -394,7 +706,7 @@ window.FORGE_NUTRITION = (() => {
         const swaps = INGREDIENT_SWAPS[it.origName];
         if (!swaps || !swaps.length) return;
         let best = null;
-        let bestPrice = it.price;
+        let bestPrice = it.rawPrice;
         swaps.forEach(sw => {
           if (n.filters.veg && sw.aisle === 'halal_butcher') return;
           if (n.filters.dairyFree && /fromage|yaourt nature|skyr|cottage/i.test(sw.name)) return;
@@ -405,14 +717,32 @@ window.FORGE_NUTRITION = (() => {
           }
         });
         if (best) {
-          savedTotal += (it.price - bestPrice);
-          n.grocerySwaps[it.key] = { name: best.name, aisle: best.aisle || it.origAisle, customPrice: null, storeLabel: '' };
+          savedTotal += (it.rawPrice - bestPrice);
+          it.origKeys.forEach(k => {
+            n.grocerySwaps[k] = { name: best.name, aisle: best.aisle || it.origAisle, customPrice: null, storeLabel: '' };
+          });
           swappedCount++;
         }
       });
     });
 
     return { swappedCount, savedTotal: +savedTotal.toFixed(2) };
+  }
+
+  /* ============================================================
+     LIVE OPEN PRICES FRANCE (STRICTEMENT FILTRÉ FRANCE)
+     ============================================================ */
+  function normalizeFrenchChain(storeName) {
+    const s = String(storeName || '');
+    if (/lidl/i.test(s)) return 'Lidl';
+    if (/carrefour/i.test(s)) return 'Carrefour';
+    if (/leclerc/i.test(s)) return 'E.Leclerc';
+    if (/intermarch/i.test(s)) return 'Intermarché';
+    if (/auchan/i.test(s)) return 'Auchan';
+    if (/aldi/i.test(s)) return 'Aldi';
+    if (/super u|hyper u|système u|u express/i.test(s)) return 'Super U';
+    if (/monoprix|franprix|casino|cora|match/i.test(s)) return s.replace(/^Centre commercial\s+/i, '').slice(0, 16);
+    return s.replace(/^Centre commercial\s+/i, '').slice(0, 18);
   }
 
   async function fetchLiveFrenchPrices(opTag) {
@@ -422,40 +752,47 @@ window.FORGE_NUTRITION = (() => {
 
     livePriceLoading[opTag] = true;
     try {
-      const url = `https://prices.openfoodfacts.org/api/v1/prices?currency=EUR&location_osm_address_country=France&order_by=-date&size=18&product__categories_tags__contains=${encodeURIComponent(opTag)}`;
+      const url = `https://prices.openfoodfacts.org/api/v1/prices?currency=EUR&order_by=-date&size=45&product__categories_tags__contains=${encodeURIComponent(opTag)}`;
       const res = await fetch(url);
-      if (!res.ok) throw new Error('API Open Prices temporairement indisponible.');
+      if (!res.ok) throw new Error('API Open Prices indisponible.');
       const data = await res.json();
       const rawItems = Array.isArray(data.items) ? data.items : [];
-      const MAJOR_CHAINS = /carrefour|leclerc|lidl|intermarch|auchan|aldi|super u|hyper u|monoprix|franprix|casino|cora|match|picard|biocoop/i;
+      const MAJOR_FR = /carrefour|leclerc|lidl|intermarch|auchan|aldi|super u|hyper u|monoprix|franprix|casino|cora|match|picard|biocoop|utile/i;
 
       const cleaned = [];
       const seen = new Set();
       for (const row of rawItems) {
         const price = Number(row.price);
-        if (!price || price <= 0 || price > 60) continue;
-        const prod = row.product || {};
+        if (!price || price <= 0 || price > 45) continue;
         const loc = row.location || {};
+        const country = String(loc.osm_address_country || '').toLowerCase();
+        const countryCode = String(loc.osm_address_country_code || '').toUpperCase();
+        const isFrance = country.includes('france') || countryCode === 'FR';
+        if (!isFrance) continue;
+
+        const prod = row.product || {};
         const prodName = (prod.product_name || row.product_name || '').trim();
-        const storeName = (loc.osm_name || '').trim();
-        if (!prodName || !storeName) continue;
-        const dedupKey = `${storeName.toLowerCase()}::${price.toFixed(2)}::${prodName.slice(0, 18).toLowerCase()}`;
+        const storeRaw = (loc.osm_name || '').trim();
+        if (!prodName || !storeRaw) continue;
+
+        const storeShort = normalizeFrenchChain(storeRaw);
+        const dedupKey = `${storeShort.toLowerCase()}::${price.toFixed(2)}::${prodName.slice(0, 16).toLowerCase()}`;
         if (seen.has(dedupKey)) continue;
         seen.add(dedupKey);
+
         cleaned.push({
           price: +price.toFixed(2),
           discounted: Boolean(row.price_is_discounted),
           date: (row.date || '').slice(0, 10),
-          store: storeName,
+          store: storeRaw,
+          storeShort,
           city: (loc.osm_address_city || '').trim(),
           prod: prodName,
-          brand: (prod.brands || '').split(',')[0].trim(),
           qty: (prod.quantity || '').trim(),
-          isMajor: MAJOR_CHAINS.test(storeName)
+          isMajor: MAJOR_FR.test(storeRaw)
         });
       }
 
-      // Prioritize promos & major French supermarkets, then lowest reasonable price
       cleaned.sort((a, b) =>
         Number(b.discounted) - Number(a.discounted) ||
         Number(b.isMajor) - Number(a.isMajor) ||
@@ -474,14 +811,6 @@ window.FORGE_NUTRITION = (() => {
     }
   }
 
-  function buildPromoQuery(item, isHalal) {
-    let q = (item.name || '').replace(/\(.*?\)/g, '').trim();
-    if (isHalal && item.aisle === 'halal_butcher' && !/halal/i.test(q)) {
-      q += ' halal';
-    }
-    return q;
-  }
-
   function stopBarcodeCamera() {
     barcodeLoopActive = false;
     if (barcodeStream) {
@@ -491,12 +820,12 @@ window.FORGE_NUTRITION = (() => {
   }
 
   /* ============================================================
-     IMAGE COMPRESSION + GEMINI VISION API (CLIENT-SIDE)
+     IMAGE COMPRESSION + GEMINI VISION (MEAL & RECEIPT/BONIAL OCR)
      ============================================================ */
   function compressImageFile(file, maxSide = 768, quality = 0.8) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onerror = () => reject(new Error('Impossible de lire cette photo.'));
+      reader.onerror = () => reject(new Error('Impossible de lire cette image.'));
       reader.onload = () => {
         const img = new Image();
         img.onerror = () => reject(new Error('Format d’image non reconnu.'));
@@ -520,31 +849,13 @@ window.FORGE_NUTRITION = (() => {
     });
   }
 
-  async function analyzeMealPhotoWithGemini(base64Jpeg, preferredModel, apiKey, goalLabel) {
+  async function callGeminiVisionJson(base64Jpeg, prompt, preferredModel, apiKey, maxOutputTokens = 700) {
     const models = [...new Set([
       preferredModel || 'gemini-3.5-flash-lite',
       'gemini-3.5-flash-lite',
       'gemini-3.8-flash',
       'gemini-2.5-flash'
     ])];
-
-    const prompt = [
-      'Tu es un coach nutritionniste sportif français ultra précis.',
-      `Objectif de l'utilisateur : ${goalLabel}.`,
-      'Analyse cette photo de repas ou d’aliment et estime de façon réaliste les portions visibles et les macronutriments totaux.',
-      'Réponds UNIQUEMENT en JSON valide (aucun texte autour) avec exactement ce schéma :',
-      '{',
-      '  "dishName": "Nom court en français du plat",',
-      '  "portionNote": "Ex: Assiette moyenne (~380 g)",',
-      '  "kcal": 540,',
-      '  "protein": 38,',
-      '  "carbs": 48,',
-      '  "fat": 18,',
-      '  "items": [{"name": "Ingrédient", "grams": 150, "kcal": 240}],',
-      '  "coachTip": "1 conseil court et bienveillant en français adapté à son objectif"',
-      '}',
-      'Si la photo ne contient pas de nourriture, mets dishName="Aucun plat détecté", kcal=0, protein=0, carbs=0, fat=0 et explique dans coachTip.'
-    ].join('\n');
 
     let lastErr = null;
     for (const model of models) {
@@ -561,53 +872,111 @@ window.FORGE_NUTRITION = (() => {
               ]
             }],
             generationConfig: {
-              temperature: 0.2,
-              maxOutputTokens: 600,
+              temperature: 0.15,
+              maxOutputTokens,
               responseMimeType: 'application/json'
             }
           })
         });
-
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           const msg = data?.error?.message || `Erreur HTTP ${res.status}`;
-          if (res.status === 400 || res.status === 401 || res.status === 403) {
-            if (/API key|permission|invalid/i.test(msg)) {
-              throw new Error('Clé Google AI Studio invalide ou refusée. Vérifie ta clé dans le panneau ci-dessus.');
-            }
+          if ((res.status === 400 || res.status === 401 || res.status === 403) && /API key|permission|invalid/i.test(msg)) {
+            throw new Error('Clé Google AI Studio invalide ou refusée. Vérifie ta clé dans 📸 Scanner.');
           }
           if (res.status === 429) {
-            lastErr = new Error('Quota Gemini atteint pour le moment. Réessaie dans 1 minute ou bascule de modèle.');
+            lastErr = new Error('Quota Gemini atteint pour le moment. Réessaie dans 1 minute.');
             continue;
           }
           lastErr = new Error(msg);
           continue;
         }
-
         const rawText = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
         const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-        const parsed = JSON.parse(cleaned);
-        return {
-          modelUsed: model,
-          dishName: String(parsed.dishName || 'Repas scanné'),
-          portionNote: String(parsed.portionNote || 'Portion estimée'),
-          kcal: Math.max(0, Math.round(Number(parsed.kcal) || 0)),
-          protein: Math.max(0, Math.round(Number(parsed.protein) || 0)),
-          carbs: Math.max(0, Math.round(Number(parsed.carbs) || 0)),
-          fat: Math.max(0, Math.round(Number(parsed.fat) || 0)),
-          items: Array.isArray(parsed.items) ? parsed.items.slice(0, 8) : [],
-          coachTip: String(parsed.coachTip || '')
-        };
+        return { modelUsed: model, parsed: JSON.parse(cleaned) };
       } catch (err) {
         if (/Clé Google AI Studio invalide/i.test(err.message)) throw err;
         lastErr = err;
       }
     }
-    throw lastErr || new Error('Impossible de joindre Google AI Studio. Vérifie ta connexion.');
+    throw lastErr || new Error('Impossible de joindre Google AI Studio.');
+  }
+
+  async function analyzePriceImageWithGemini(base64Jpeg, preferredModel, apiKey) {
+    const prompt = [
+      'Tu es un expert en lecture de tickets de caisse, étiquettes de supermarché et captures de catalogues promos (Bonial, Carrefour, Lidl, Intermarché, E.Leclerc, Auchan, Boucherie Halal).',
+      'Extrait TOUS les produits alimentaires avec leur prix clairement lisible sur cette image (jusqu’à 15 articles).',
+      'Réponds UNIQUEMENT en JSON valide :',
+      '{',
+      '  "store": "Nom de l’enseigne si visible (ex: Carrefour, Intermarché, Lidl, E.Leclerc, Auchan, Boucherie Halal, ou Supermarché)",',
+      '  "date": "YYYY-MM-DD si visible sinon vide",',
+      '  "items": [',
+      '    {',
+      '      "name": "Nom court français du produit (ex: Œufs frais plein air)",',
+      '      "packLabel": "Format/poids (ex: boîte de 18, 500 g, 1 L)",',
+      '      "price": 4.69,',
+      '      "promo": true,',
+      '      "promoNote": "Ex: -30% sur le 2e ou -15% Mardi PASS (ou vide)",',
+      '      "validUntil": "Ex: 10/01 (ou vide)"',
+      '    }',
+      '  ]',
+      '}',
+      'Ignore les totaux, TVA, sous-totaux et articles non alimentaires.'
+    ].join('\n');
+
+    const { modelUsed, parsed } = await callGeminiVisionJson(base64Jpeg, prompt, preferredModel, apiKey, 1200);
+    const store = normalizeFrenchChain(parsed.store || 'Supermarché');
+    const date = (parsed.date && /^\d{4}-\d{2}-\d{2}$/.test(parsed.date)) ? parsed.date : new Date().toISOString().slice(0, 10);
+    const items = (Array.isArray(parsed.items) ? parsed.items : [])
+      .filter(it => Number(it.price) > 0)
+      .slice(0, 15)
+      .map(it => {
+        const nm = String(it.name || 'Article').trim();
+        return {
+          checked: true,
+          name: nm,
+          matchedIngredient: matchIngredientName(nm),
+          packLabel: String(it.packLabel || '').trim(),
+          price: +Number(it.price).toFixed(2),
+          promo: Boolean(it.promo),
+          promoNote: String(it.promoNote || '').trim(),
+          validUntil: String(it.validUntil || '').trim()
+        };
+      });
+    return { modelUsed, store, date, items };
+  }
+
+  async function analyzeMealPhotoWithGemini(base64Jpeg, preferredModel, apiKey, goalLabel) {
+    const prompt = [
+      'Tu es un coach nutritionniste sportif français ultra précis.',
+      `Objectif de l'utilisateur : ${goalLabel}.`,
+      'Analyse cette photo de repas ou d’aliment et estime de façon réaliste les portions visibles et les macronutriments totaux.',
+      'Réponds UNIQUEMENT en JSON valide :',
+      '{',
+      '  "dishName": "Nom court en français du plat",',
+      '  "portionNote": "Ex: Assiette moyenne (~380 g)",',
+      '  "kcal": 540, "protein": 38, "carbs": 48, "fat": 18,',
+      '  "items": [{"name": "Ingrédient", "grams": 150, "kcal": 240}],',
+      '  "coachTip": "1 conseil court et bienveillant en français adapté à son objectif"',
+      '}'
+    ].join('\n');
+
+    const { modelUsed, parsed } = await callGeminiVisionJson(base64Jpeg, prompt, preferredModel, apiKey, 650);
+    return {
+      modelUsed,
+      dishName: String(parsed.dishName || 'Repas scanné'),
+      portionNote: String(parsed.portionNote || 'Portion estimée'),
+      kcal: Math.max(0, Math.round(Number(parsed.kcal) || 0)),
+      protein: Math.max(0, Math.round(Number(parsed.protein) || 0)),
+      carbs: Math.max(0, Math.round(Number(parsed.carbs) || 0)),
+      fat: Math.max(0, Math.round(Number(parsed.fat) || 0)),
+      items: Array.isArray(parsed.items) ? parsed.items.slice(0, 8) : [],
+      coachTip: String(parsed.coachTip || '')
+    };
   }
 
   /* ============================================================
-     OPEN FOOD FACTS (100% GRATUIT, SANS CLÉ)
+     OPEN FOOD FACTS (100 % GRATUIT, SANS CLÉ)
      ============================================================ */
   function mapOffProduct(p) {
     if (!p) return null;
@@ -626,11 +995,7 @@ window.FORGE_NUTRITION = (() => {
       code: p.code || '',
       name: name || 'Produit Open Food Facts',
       brand: (p.brands || '').split(',')[0].trim(),
-      kcal100,
-      p100,
-      c100,
-      f100,
-      grams: 100,
+      kcal100, p100, c100, f100, grams: 100,
       image: p.image_front_small_url || p.image_thumb_url || ''
     };
   }
@@ -641,7 +1006,7 @@ window.FORGE_NUTRITION = (() => {
     const isBarcode = /^\d{8,14}$/.test(q);
     if (isBarcode) {
       const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(q)}.json?fields=code,product_name,product_name_fr,generic_name_fr,brands,nutriments,image_front_small_url,image_thumb_url`);
-      if (!res.ok) throw new Error('Code-barres introuvable sur Open Food Facts.');
+      if (!res.ok) throw new Error('Code-barres introuvable.');
       const data = await res.json();
       if (data.status !== 1 || !data.product) return [];
       const mapped = mapOffProduct(data.product);
@@ -649,14 +1014,14 @@ window.FORGE_NUTRITION = (() => {
     }
     const url = `https://fr.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=8&fields=code,product_name,product_name_fr,generic_name_fr,brands,nutriments,image_front_small_url,image_thumb_url`;
     const res = await fetch(url);
-    if (!res.ok) throw new Error('Recherche Open Food Facts indisponible pour le moment.');
+    if (!res.ok) throw new Error('Recherche Open Food Facts indisponible.');
     const data = await res.json();
     const list = Array.isArray(data.products) ? data.products : [];
     return list.map(mapOffProduct).filter(Boolean).slice(0, 6);
   }
 
   /* ============================================================
-     RENDERERS (PLAN 7J · COURSES + BUDGET/PROMOS · SCANNER)
+     RENDERERS (MENU 7J · COURSES + STOCK MOIS + BASE PRIX · SCANNER)
      ============================================================ */
   function renderMacroBar(label, val, target, colorVar, unit = 'g') {
     const pct = target > 0 ? Math.min(100, Math.round((val / target) * 100)) : 0;
@@ -698,10 +1063,9 @@ window.FORGE_NUTRITION = (() => {
     });
 
     return `
-      <!-- Diet & Budget Filters + Regenerate Week -->
       <div class="card card-compact stack-sm">
         <div class="row-between">
-          <span class="eyebrow">Préférences du menu</span>
+          <span class="eyebrow">Menu malin · 0 gaspillage</span>
           <button id="btn-regen-week" type="button" class="btn-ghost" style="padding:5px 10px; font-size:11px; color:#ff8080; border-color:rgba(229,57,53,0.4);">
             🔀 Nouvelle semaine
           </button>
@@ -715,7 +1079,6 @@ window.FORGE_NUTRITION = (() => {
         </div>
       </div>
 
-      <!-- 7-Day Selector -->
       <div class="day-strip">
         ${WEEK_ORDER.map(d => {
           const dIso = isoDateForDayIndex(d.dayIndex);
@@ -732,16 +1095,14 @@ window.FORGE_NUTRITION = (() => {
         }).join('')}
       </div>
 
-      <!-- Day Summary Header -->
       <div class="row-between" style="padding:0 2px;">
         <div class="min-w-0">
           <div class="h3">${dayMeta.full} ${isToday ? '<span class="badge" style="margin-left:6px; font-size:10px; padding:2px 7px;">Aujourd’hui</span>' : ''}</div>
           <div class="text-xs muted tabular">~${plannedTotalKcal} kcal · ${plannedTotalP} g prot · ~${formatEuro(plannedTotalCost)}/pers</div>
         </div>
-        <button id="btn-go-grocery" type="button" class="btn-ghost" style="padding:6px 10px; font-size:11px; white-space:nowrap;">🛒 Budget →</button>
+        <button id="btn-go-grocery" type="button" class="btn-ghost" style="padding:6px 10px; font-size:11px; white-space:nowrap;">🛒 Courses →</button>
       </div>
 
-      <!-- 4 Meals of the Selected Day -->
       <div class="stack-sm">
         ${SLOTS.map(slot => {
           const meal = scaledBySlot[slot.id];
@@ -812,32 +1173,187 @@ window.FORGE_NUTRITION = (() => {
     `;
   }
 
+  function renderGroceryRow(it, n, swaps, computePackPurchase, FRENCH_STORES) {
+    const checked = Boolean(n.groceryChecked[it.key]);
+    const isSwapOpen = activeGroceryPanel && activeGroceryPanel.key === it.key && activeGroceryPanel.mode === 'swap';
+    const isPromoOpen = activeGroceryPanel && activeGroceryPanel.key === it.key && activeGroceryPanel.mode === 'promo';
+    const liveState = it.opTag ? livePriceCache[it.opTag] : null;
+    const isLiveLoading = it.opTag ? Boolean(livePriceLoading[it.opTag]) : false;
+    const needText = formatQty(it.qty, it.unit);
+    const showNeedHint = it.buyLabel !== needText;
+
+    return `
+      <div class="grocery-item-wrap">
+        <div class="grocery-row-shell ${checked ? 'checked' : ''} ${it.owned ? 'pantry-owned' : ''}">
+          <button type="button" class="grocery-check-zone" data-gkey="${escapeHtml(it.key)}">
+            <span class="grocery-box">${checked ? '✓' : ''}</span>
+            <div class="min-w-0" style="flex:1; text-align:left;">
+              <div class="truncate" style="font-weight:700; font-size:13px;">
+                ${escapeHtml(it.name)}
+                ${it.owned ? `<span class="pantry-tag">🏠 chez moi</span>` : ''}
+                ${it.swapped ? `<span class="swap-tag">remplacé</span>` : ''}
+                ${it.priceSource === 'pricebook' || it.storeLabel ? `<span class="store-source-tag">${escapeHtml(it.storeLabel || it.recommendedStore)}</span>` : ''}
+              </div>
+              <div class="text-xs muted tabular" style="font-size:11px;">
+                ${it.owned
+                  ? `<span>Déjà en stock · <strong style="color:#7dd3fc;">0,00 €</strong></span>`
+                  : `<span><strong>${escapeHtml(it.buyLabel)}</strong>${showNeedHint ? ` <span style="opacity:0.75;">(recette : ${escapeHtml(needText)})</span>` : ''} · <strong style="color:${it.priceSource !== 'est' ? '#4ade80' : 'var(--fg)'};">${it.priceSource !== 'est' ? '✓ ' : '~'}${formatEuro(it.price)}</strong></span>`
+                }
+              </div>
+            </div>
+          </button>
+          <div class="grocery-item-actions">
+            ${it.pantry ? `<button type="button" class="grocery-mini-btn pantry-mini-btn ${it.owned ? 'active' : ''}" data-gkey="${escapeHtml(it.key)}" title="${it.owned ? 'Remettre à acheter' : 'Déjà dans mon placard (0 €)'}">🏠</button>` : ''}
+            <button type="button" class="grocery-mini-btn ${isSwapOpen ? 'active' : ''}" data-action="swap" data-gkey="${escapeHtml(it.key)}" title="Remplacer l'article">🔄</button>
+            <button type="button" class="grocery-mini-btn ${isPromoOpen ? 'active' : ''}" data-action="promo" data-gkey="${escapeHtml(it.key)}" data-optag="${escapeHtml(it.opTag || '')}" title="Prix réels France & ma Base Prix">🏷️</button>
+          </div>
+        </div>
+
+        ${isSwapOpen ? `
+          <div class="grocery-drawer stack-sm">
+            <div class="row-between">
+              <span class="eyebrow" style="font-size:10px;">Remplacer « ${escapeHtml(it.origName)} »</span>
+              <button type="button" class="text-xs muted close-gdrawer-btn" style="font-weight:700;">✕</button>
+            </div>
+            ${swaps.length ? `
+              <div class="stack-sm" style="gap:5px;">
+                ${swaps.map(sw => {
+                  const swPack = computePackPurchase(sw.name, it.qty, it.unit);
+                  const delta = +(it.origPrice - swPack.totalPrice).toFixed(2);
+                  return `
+                    <button type="button" class="swap-option-btn" data-gkey="${escapeHtml(it.key)}" data-swname="${escapeHtml(sw.name)}" data-swaisle="${escapeHtml(sw.aisle || it.origAisle)}">
+                      <div class="min-w-0" style="text-align:left;">
+                        <div class="text-xs truncate" style="font-weight:800; color:var(--fg);">${escapeHtml(sw.name)}</div>
+                        <div class="text-xs muted" style="font-size:10.5px;">${escapeHtml(swPack.buyLabel)} · ${escapeHtml(sw.badge)}</div>
+                      </div>
+                      <div class="tabular" style="text-align:right; flex-shrink:0;">
+                        <div class="text-xs" style="font-weight:800; color:var(--fg);">~${formatEuro(swPack.totalPrice)}</div>
+                        ${delta > 0.15 ? `<div style="font-size:10px; font-weight:800; color:#4ade80;">−${formatEuro(delta)}</div>` : ''}
+                      </div>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            ` : ''}
+            <div class="stack-sm" style="gap:6px; padding-top:6px; border-top:1px solid var(--border);">
+              <div class="text-xs muted" style="font-weight:700; font-size:11px;">Ou remplacer librement :</div>
+              <div style="display:flex; gap:6px;">
+                <input type="text" class="form-input custom-swap-name" style="padding:7px 9px; font-size:12px; flex:1;" value="${escapeHtml(it.name)}" placeholder="Nom du produit…" />
+                <input type="number" step="0.05" min="0" max="500" class="form-input tabular custom-swap-price" style="width:76px; padding:7px 8px; font-size:12px;" value="${it.rawPrice.toFixed(2)}" placeholder="€" />
+              </div>
+              <div style="display:flex; gap:6px;">
+                <button type="button" class="btn btn-primary apply-custom-swap-btn" data-gkey="${escapeHtml(it.key)}" data-aisle="${escapeHtml(it.aisle)}" style="flex:1; padding:8px; font-size:11.5px;">✓ Appliquer</button>
+                ${(it.swapped || it.customPrice !== null) ? `<button type="button" class="btn-ghost restore-item-btn" data-gkey="${escapeHtml(it.key)}" style="padding:8px 10px; font-size:11.5px;">↩ Origine</button>` : ''}
+              </div>
+            </div>
+          </div>
+        ` : ''}
+
+        ${isPromoOpen ? `
+          <div class="grocery-drawer stack-sm">
+            <div class="row-between">
+              <span class="eyebrow" style="font-size:10px;">🏷️ Prix réels · ${escapeHtml(it.name)}</span>
+              <button type="button" class="text-xs muted close-gdrawer-btn" style="font-weight:700;">✕</button>
+            </div>
+
+            <!-- 1. USER'S OWN RECORDED PRICES FOR THIS ITEM -->
+            ${it.priceBook ? `
+              <div class="subpanel stack-sm" style="padding:8px; border-color:rgba(34,197,94,0.4);">
+                <div class="row-between">
+                  <span class="text-xs" style="font-weight:800; color:#4ade80;">🗂️ Ma Base Prix (meilleur : ${escapeHtml(it.priceBook.cheapest.store)})</span>
+                  <strong class="text-xs tabular" style="color:#4ade80;">${formatEuro(it.priceBook.cheapest.price)}</strong>
+                </div>
+                ${it.priceBook.entries.slice(0, 3).map(e => `
+                  <div class="row-between text-xs muted" style="font-size:11px;">
+                    <span class="truncate">${e.promo ? '🔥 ' : ''}${escapeHtml(e.store)}${e.packLabel ? ` · ${escapeHtml(e.packLabel)}` : ''} (${escapeHtml(e.date)})</span>
+                    <strong class="tabular" style="color:var(--fg);">${formatEuro(e.price)}</strong>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+
+            <!-- 2. QUICK SAVE REAL PRICE TO PRICE BOOK -->
+            <div class="stack-sm" style="gap:5px;">
+              <div class="text-xs muted" style="font-weight:700; font-size:11px;">Noter ton vrai prix vu en magasin (enregistré dans ta base) :</div>
+              <div style="display:flex; gap:5px;">
+                <select class="form-select quick-pb-store" style="flex:1; padding:6px 8px; font-size:11.5px;">
+                  ${FRENCH_STORES.map(st => `<option value="${escapeHtml(st.id)}" ${st.id === it.recommendedStore ? 'selected' : ''}>${st.icon} ${escapeHtml(st.id)}</option>`).join('')}
+                </select>
+                <input type="number" step="0.01" min="0.1" max="200" class="form-input tabular quick-pb-price" style="width:78px; padding:6px 8px; font-size:12px;" value="${it.packPrice.toFixed(2)}" placeholder="€" />
+                <button type="button" class="btn btn-success quick-pb-save-btn" data-gkey="${escapeHtml(it.key)}" data-name="${escapeHtml(it.name)}" data-pack="${escapeHtml(it.buyLabel)}" style="padding:6px 10px; font-size:11.5px; white-space:nowrap;">💾 OK</button>
+              </div>
+            </div>
+
+            <!-- 3. LIVE OPEN PRICES FRANCE TICKETS (100% FRANCE FILTERED) -->
+            <div class="eyebrow" style="font-size:10px; padding-top:6px; border-top:1px solid var(--border);">🧾 Tickets réels relevés en France (Open Prices)</div>
+            ${isLiveLoading ? `
+              <div class="text-xs muted" style="padding:4px 0;">⏳ Chargement des derniers tickets France (Lidl, Carrefour, Leclerc, Intermarché)…</div>
+            ` : liveState && liveState.items && liveState.items.length ? `
+              <div class="stack-sm" style="gap:5px;">
+                ${liveState.items.slice(0, 4).map(tk => `
+                  <div class="live-ticket-row ${tk.discounted ? 'is-promo' : ''}">
+                    <div class="min-w-0" style="flex:1;">
+                      <div class="text-xs truncate" style="font-weight:800; color:var(--fg);">
+                        ${tk.discounted ? `<span class="live-promo-pill">PROMO</span>` : ''}${escapeHtml(tk.prod)}${tk.qty ? ` · ${escapeHtml(tk.qty)}` : ''}
+                      </div>
+                      <div class="text-xs muted truncate" style="font-size:10.5px;">
+                        ${escapeHtml(tk.storeShort)}${tk.city ? ` (${escapeHtml(tk.city)})` : ''} · ${escapeHtml(tk.date)}
+                      </div>
+                    </div>
+                    <button type="button" class="btn-ghost apply-live-price-btn tabular"
+                      data-gkey="${escapeHtml(it.key)}"
+                      data-name="${escapeHtml(it.name)}"
+                      data-pack="${escapeHtml(tk.qty || it.buyLabel)}"
+                      data-price="${tk.price.toFixed(2)}"
+                      data-store="${escapeHtml(tk.storeShort)}"
+                      data-promo="${tk.discounted ? '1' : '0'}"
+                      style="padding:5px 8px; font-size:11px; white-space:nowrap; border-color:rgba(34,197,94,0.5); color:#4ade80;">
+                      ${formatEuro(tk.price)} ✓
+                    </button>
+                  </div>
+                `).join('')}
+              </div>
+            ` : `
+              <div class="text-xs muted" style="font-size:11px;">
+                ${liveState && liveState.error ? escapeHtml(liveState.error) : 'Aucun ticket récent France pour cette catégorie — note ton prix juste au-dessus ou scanne ton ticket !'}
+              </div>
+            `}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
   function renderGrocerySubTab(ctx, n, targets) {
-    const { INGREDIENT_SWAPS, PROMO_STORES, computePackPurchase } = getMealsDb();
+    const { INGREDIENT_SWAPS, INGREDIENT_PRICES, FRENCH_STORES, computePackPurchase } = getMealsDb();
     const groups = buildGroceryList(n, targets.scaleFactor);
     const totalItems = groups.reduce((s, g) => s + g.items.length, 0);
     const checkedItems = groups.reduce((s, g) => s + g.items.filter(it => n.groceryChecked[it.key]).length, 0);
     const persons = groups.persons;
-    const totalCost = groups.totalCost;
+    const weeklyTotal = groups.totalCost; // fresh + monthly/4
+    const monthlyProjection = Math.round(weeklyTotal * 4);
     const budgetTarget = n.groceryScope === '3days' ? Math.round((n.weeklyBudget * 3) / 7) : n.weeklyBudget;
-    const diffBudget = +(budgetTarget - totalCost).toFixed(2);
-    const budgetPct = budgetTarget > 0 ? Math.min(100, Math.round((totalCost / budgetTarget) * 100)) : 0;
-    const overBudget = totalCost > budgetTarget;
+    const diffBudget = +(budgetTarget - weeklyTotal).toFixed(2);
+    const budgetPct = budgetTarget > 0 ? Math.min(100, Math.round((weeklyTotal / budgetTarget) * 100)) : 0;
+    const overBudget = weeklyTotal > budgetTarget;
     const swapCount = Object.keys(n.grocerySwaps || {}).length;
     const allPantryOwned = groups.pantryCount > 0 && groups.ownedPantryCount >= groups.pantryCount;
+    const pbList = getAllPriceBookItems(n);
+    const hasGeminiKey = getLocalGeminiKey().length > 10;
+    const allIngredientNames = Object.keys(INGREDIENT_PRICES).sort((a, b) => a.localeCompare(b, 'fr'));
 
     return `
-      <!-- 1. BUDGET & HOUSEHOLD CARD -->
+      <!-- 1. REALISTIC BUDGET & HOUSEHOLD CARD (SEMAINE + MOIS) -->
       <section class="card card-compact stack-sm">
         <div class="row-between">
           <div>
-            <div class="eyebrow">Budget caisse (packs réels)</div>
+            <div class="eyebrow">Budget réel · ${persons} pers. (${totalItems} articles)</div>
             <div class="h3 tabular" style="margin-top:2px;">
-              ~${formatEuro(totalCost)} <span class="muted" style="font-size:12px; font-weight:700;">/ ${budgetTarget} €</span>
+              ~${formatEuro(weeklyTotal)}<span class="muted" style="font-size:12px; font-weight:700;">/sem · ~${monthlyProjection} €/mois</span>
             </div>
           </div>
           <span class="badge ${overBudget ? 'badge-warning' : 'badge-success'} tabular">
-            ${overBudget ? `+${formatEuro(Math.abs(diffBudget))} au-dessus` : `−${formatEuro(diffBudget)} sous budget ✓`}
+            ${overBudget ? `+${formatEuro(Math.abs(diffBudget))}` : `Sous budget ✓`}
           </span>
         </div>
 
@@ -845,17 +1361,19 @@ window.FORGE_NUTRITION = (() => {
           <div class="macro-mini-fill" style="width:${budgetPct}%; background:${overBudget ? 'var(--warning)' : 'var(--success)'};"></div>
         </div>
 
-        <div class="row-between text-xs muted tabular" style="flex-wrap:wrap; gap:4px;">
-          <span>${persons > 1 ? `Soit ~${formatEuro(totalCost / persons)} / pers.` : 'Vrais formats vendus en magasin'}</span>
-          ${(groups.savings > 0 || groups.pantrySaved > 0) ? `
-            <span class="text-success" style="font-weight:800;">
-              ${groups.savings > 0 ? `💸 −${formatEuro(groups.savings)}` : ''}${groups.savings > 0 && groups.pantrySaved > 0 ? ' · ' : ''}${groups.pantrySaved > 0 ? `🏠 −${formatEuro(groups.pantrySaved)} placard` : ''}
-            </span>
-          ` : `<span>Appuie sur 🏷️ pour prix réels</span>`}
+        <div class="grid-2 text-xs tabular" style="gap:6px;">
+          <div class="subpanel" style="padding:7px 9px;">
+            <div class="muted" style="font-size:10.5px;">🥬 Frais cette semaine</div>
+            <strong style="font-size:13px;">~${formatEuro(groups.freshTotal)}</strong>
+          </div>
+          <div class="subpanel" style="padding:7px 9px;">
+            <div class="muted" style="font-size:10.5px;">📦 Part Stock Mois (÷4)</div>
+            <strong style="font-size:13px;">~${formatEuro(groups.monthlyAmortizedWeek)}</strong>
+            <span class="muted" style="font-size:10px;"> (${formatEuro(groups.monthlyTotalFull)}/mois)</span>
+          </div>
         </div>
 
-        <!-- Household & Budget Steppers -->
-        <div class="grid-2" style="gap:8px; margin-top:2px;">
+        <div class="grid-2" style="gap:8px;">
           <div class="subpanel stack-sm" style="padding:8px; gap:5px;">
             <span class="text-xs muted" style="font-weight:700; font-size:11px;">👥 Personnes</span>
             <div class="stepper" style="padding:3px;">
@@ -874,239 +1392,261 @@ window.FORGE_NUTRITION = (() => {
           </div>
         </div>
 
-        <!-- 1-tap Pantry Toggle + Budget Optimizer -->
-        <div style="display:flex; gap:6px; flex-wrap:wrap;">
-          <button id="btn-toggle-pantry-all" type="button" class="btn-ghost" style="flex:1; padding:8px 9px; font-size:11.5px; ${allPantryOwned ? 'border-color:rgba(56,189,248,0.6); color:#7dd3fc;' : ''}">
-            ${allPantryOwned ? '🏠 Placards exclus (0 €) ✓' : `🏠 J’ai déjà mes placards (${groups.pantryCount})`}
-          </button>
-        </div>
-
         <div style="display:flex; gap:6px;">
           <button id="btn-optimize-budget" type="button" class="btn ${overBudget ? 'btn-primary' : 'btn-ghost'}" style="flex:1; padding:9px 10px; font-size:12px;">
-            ⚡ Optimiser mon budget (éco + Halal)
+            ⚡ Optimiser éco + Halal
           </button>
-          ${swapCount > 0 ? `
-            <button id="btn-reset-swaps" type="button" class="btn-ghost" style="padding:9px 10px; font-size:11px; white-space:nowrap;" title="Rétablir tous les articles d'origine">
-              ↩ (${swapCount})
-            </button>
-          ` : ''}
+          <button id="btn-toggle-pantry-all" type="button" class="btn-ghost" style="padding:9px 10px; font-size:11.5px; ${allPantryOwned ? 'border-color:rgba(56,189,248,0.6); color:#7dd3fc;' : ''}" title="Exclure les produits déjà dans tes placards">
+            🏠 ${allPantryOwned ? 'Placards 0 € ✓' : 'Placards'}
+          </button>
+          ${swapCount > 0 ? `<button id="btn-reset-swaps" type="button" class="btn-ghost" style="padding:9px 9px; font-size:11px;">↩</button>` : ''}
         </div>
 
         ${lastBudgetToast ? `<div class="coach-banner badge-success" style="font-size:11.5px;">${escapeHtml(lastBudgetToast)}</div>` : ''}
       </section>
 
-      <!-- 2. PROMO CATALOGS & LIVE SEARCH -->
+      <!-- 2. RECEIPT / BONIAL SCREENSHOT SCANNER + PERSONAL PRICE BOOK -->
       <section class="card card-compact stack-sm">
-        <div class="row-between">
-          <div>
-            <div class="eyebrow">Tickets réels France + Catalogues</div>
-            <div class="h3">🏷️ Vrais prix & Promos (Bonial…)</div>
+        <div class="grid-2" style="gap:6px;">
+          <button id="btn-toggle-price-scanner" type="button" class="btn ${priceScannerOpen ? 'btn-primary' : 'btn-ghost'}" style="padding:9px 8px; font-size:11.5px;">
+            📸 Scanner ticket / Bonial
+          </button>
+          <button id="btn-toggle-price-book" type="button" class="btn ${priceBookOpen ? 'btn-primary' : 'btn-ghost'}" style="padding:9px 8px; font-size:11.5px;">
+            🗂️ Ma Base Prix (${pbList.length})
+          </button>
+        </div>
+
+        ${priceScannerOpen ? `
+          <div class="subpanel stack-sm">
+            <div class="eyebrow" style="font-size:10px;">Photo étiquette, ticket de caisse ou capture Bonial / Carrefour</div>
+            <p class="text-xs muted" style="margin:0; font-size:11.5px;">
+              Prends en photo une étiquette en rayon, tout ton ticket de caisse ou importe une capture d’écran Bonial/Carrefour : l’IA extrait tous les prix et remplit ta Base Prix automatiquement.
+            </p>
+            ${!hasGeminiKey ? `
+              <div class="text-xs text-warning" style="font-weight:700;">
+                🔑 Pour l’analyse auto par photo, ajoute ta clé Google AI Studio dans l’onglet <strong>📸 Scanner</strong> (ou note tes prix à la main dans Ma Base Prix).
+              </div>
+            ` : ''}
+            <input id="input-receipt-cam" type="file" accept="image/*" capture="environment" class="hidden" />
+            <input id="input-receipt-gal" type="file" accept="image/*" class="hidden" />
+            <div class="grid-2" style="gap:6px;">
+              <button id="btn-receipt-cam" type="button" class="btn btn-primary" style="padding:10px; font-size:12px;" ${receiptBusy ? 'disabled' : ''}>
+                ${receiptBusy ? '⏳ Lecture IA…' : '📷 Photo ticket / prix'}
+              </button>
+              <button id="btn-receipt-gal" type="button" class="btn-ghost" style="padding:10px; font-size:12px;" ${receiptBusy ? 'disabled' : ''}>
+                🖼️ Capture Bonial / Drive
+              </button>
+            </div>
+            ${receiptError ? `<div class="text-xs text-warning" style="font-weight:700;">⚠️ ${escapeHtml(receiptError)}</div>` : ''}
+
+            ${receiptResult ? `
+              <div class="stack-sm" style="padding-top:8px; border-top:1px solid var(--border);">
+                <div class="row-between">
+                  <span class="badge badge-success" style="font-size:10px;">✨ ${receiptResult.items.length} prix lus (${receiptResult.sizeKb} Ko)</span>
+                  <button id="btn-discard-receipt" type="button" class="text-xs muted" style="font-weight:700;">✕</button>
+                </div>
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <span class="text-xs muted">Enseigne :</span>
+                  <select id="receipt-store-select" class="form-select" style="flex:1; padding:6px 8px; font-size:12px;">
+                    ${FRENCH_STORES.map(st => `<option value="${escapeHtml(st.id)}" ${st.id === receiptResult.store ? 'selected' : ''}>${st.icon} ${escapeHtml(st.id)}</option>`).join('')}
+                    ${!FRENCH_STORES.some(st => st.id === receiptResult.store) ? `<option value="${escapeHtml(receiptResult.store)}" selected>${escapeHtml(receiptResult.store)}</option>` : ''}
+                  </select>
+                </div>
+                ${receiptResult.items.length === 0 ? `
+                  <div class="text-xs muted">Aucun prix alimentaire lisible détecté. Essaie une photo plus nette ou plus proche.</div>
+                ` : `
+                  <div class="stack-sm" style="gap:5px;">
+                    ${receiptResult.items.map((ri, idx) => `
+                      <div class="live-ticket-row ${ri.promo ? 'is-promo' : ''}" style="flex-direction:column; align-items:stretch; gap:5px;">
+                        <div class="row-between" style="gap:6px;">
+                          <label style="display:flex; align-items:center; gap:6px; flex:1; min-width:0; font-size:12px; font-weight:800;">
+                            <input type="checkbox" class="receipt-item-chk" data-ridx="${idx}" ${ri.checked ? 'checked' : ''} />
+                            <span class="truncate">${ri.promo ? '🔥 ' : ''}${escapeHtml(ri.name)}${ri.packLabel ? ` (${escapeHtml(ri.packLabel)})` : ''}</span>
+                          </label>
+                          <input type="number" step="0.01" class="form-input tabular receipt-item-price" data-ridx="${idx}" style="width:72px; padding:4px 6px; font-size:12px;" value="${ri.price.toFixed(2)}" />
+                        </div>
+                        <div style="display:flex; gap:6px; align-items:center;">
+                          <span class="text-xs muted" style="font-size:10.5px;">Lier à :</span>
+                          <select class="form-select receipt-item-match" data-ridx="${idx}" style="flex:1; padding:4px 6px; font-size:11px;">
+                            <option value="">(Garder « ${escapeHtml(ri.name)} »)</option>
+                            ${allIngredientNames.map(nm => `<option value="${escapeHtml(nm)}" ${nm === ri.matchedIngredient ? 'selected' : ''}>${escapeHtml(nm)}</option>`).join('')}
+                          </select>
+                        </div>
+                        ${ri.promoNote || ri.validUntil ? `<div class="text-xs text-warning" style="font-size:10.5px;">${escapeHtml(ri.promoNote)}${ri.validUntil ? ` · fin ${escapeHtml(ri.validUntil)}` : ''}</div>` : ''}
+                      </div>
+                    `).join('')}
+                  </div>
+                  <button id="btn-save-receipt-items" type="button" class="btn btn-success" style="padding:10px; font-size:12px;">
+                    ✓ Enregistrer dans Ma Base Prix
+                  </button>
+                `}
+              </div>
+            ` : ''}
           </div>
-          <button id="btn-toggle-promo-bar" type="button" class="btn-ghost" style="padding:5px 9px; font-size:11px;">
-            ${promoCatalogOpen ? '▲ Fermer' : 'Aide ▾'}
-          </button>
-        </div>
+        ` : ''}
 
-        <div style="display:flex; gap:6px;">
-          <input id="input-promo-search" type="text" class="form-input" style="padding:8px 10px; font-size:12px;" placeholder="Ex. miel, poulet halal, skyr, riz…" />
-          <button id="btn-promo-search-go" type="button" class="btn-ghost" style="white-space:nowrap; background:var(--primary); border-color:var(--primary); color:#fff; padding:0 12px; font-size:12px;">
-            🔎 Bonial
-          </button>
-        </div>
+        ${priceBookOpen ? `
+          <div class="subpanel stack-sm">
+            <div class="row-between">
+              <span class="eyebrow" style="font-size:10px;">🗂️ Ma Base Prix Perso (prioritaire sur ton budget)</span>
+              <span class="text-xs muted">${pbList.length} produit(s)</span>
+            </div>
+            <!-- Manual quick add to Price Book -->
+            <div class="stack-sm" style="gap:5px; padding-bottom:8px; border-bottom:1px solid var(--border);">
+              <select id="pb-add-ing" class="form-select" style="padding:7px 8px; font-size:12px;">
+                ${allIngredientNames.map(nm => `<option value="${escapeHtml(nm)}">${escapeHtml(nm)}</option>`).join('')}
+              </select>
+              <div style="display:flex; gap:5px;">
+                <select id="pb-add-store" class="form-select" style="flex:1; padding:7px 8px; font-size:12px;">
+                  ${FRENCH_STORES.map(st => `<option value="${escapeHtml(st.id)}">${st.icon} ${escapeHtml(st.id)}</option>`).join('')}
+                </select>
+                <input id="pb-add-price" type="number" step="0.01" min="0.1" max="200" class="form-input tabular" style="width:78px; padding:7px 8px; font-size:12px;" placeholder="Prix €" />
+                <button id="btn-pb-manual-save" type="button" class="btn btn-primary" style="padding:7px 11px; font-size:12px;">+ OK</button>
+              </div>
+            </div>
 
-        <div class="promo-chips-row">
-          ${PROMO_STORES.map(st => `
-            <a href="${st.homeUrl}" target="_blank" rel="noopener noreferrer" class="promo-store-link">
-              <span>${st.icon}</span>
-              <span>${escapeHtml(st.name)}</span>
-            </a>
-          `).join('')}
-        </div>
-
-        ${promoCatalogOpen ? `
-          <div class="subpanel text-xs muted" style="font-size:11.5px; line-height:1.45;">
-            💡 Appuie sur <strong>🏷️</strong> à droite de n’importe quel article (ex. <em>Miel</em>, <em>Skyr</em>, <em>Poulet</em>) pour charger <strong>en direct les vrais prix relevés sur tickets en France</strong> (Carrefour, Leclerc, Lidl, Intermarché…) + ouvrir les catalogues Bonial en 1 clic ! Appuie sur <strong>🏠</strong> si tu as déjà l’article dans ton placard (0 €).
+            ${pbList.length === 0 ? `
+              <div class="text-xs muted" style="text-align:center; padding:8px;">
+                Ta base est encore vide. Scanne une capture Bonial / un ticket ou ajoute un prix ci-dessus : FORGE retiendra toujours ton meilleur magasin !
+              </div>
+            ` : `
+              <div class="stack-sm" style="gap:5px; max-height:240px; overflow-y:auto;">
+                ${pbList.map(item => `
+                  <div class="live-ticket-row">
+                    <div class="min-w-0" style="flex:1;">
+                      <div class="text-xs truncate" style="font-weight:800;">
+                        ${escapeHtml(item.name)}
+                        ${item.cheapest.promo ? `<span class="live-promo-pill">PROMO</span>` : ''}
+                      </div>
+                      <div class="text-xs muted truncate" style="font-size:10.5px;">
+                        Meilleur : <strong>${escapeHtml(item.cheapest.store)}</strong> · ${escapeHtml(item.cheapest.date)}
+                        ${item.diff < 0 ? ` · <span style="color:#4ade80;">📉 ${formatEuro(Math.abs(item.diff))}</span>` : item.diff > 0 ? ` · <span style="color:var(--warning);">📈 +${formatEuro(item.diff)}</span>` : ''}
+                      </div>
+                    </div>
+                    <strong class="text-xs tabular" style="color:#4ade80;">${formatEuro(item.cheapest.price)}</strong>
+                    <button type="button" class="btn-ghost pb-del-btn" data-pbkey="${escapeHtml(item.key)}" style="padding:4px 7px; font-size:11px; color:#f87171;">🗑️</button>
+                  </div>
+                `).join('')}
+              </div>
+            `}
           </div>
         ` : ''}
       </section>
 
-      <!-- 3. SCOPE + SHARE CONTROLS -->
-      <div class="card card-compact stack-sm">
-        <div class="row-between">
-          <div class="text-xs muted tabular" style="font-weight:700;">${checkedItems} / ${totalItems} articles dans ton panier</div>
-          <span class="badge ${checkedItems === totalItems && totalItems > 0 ? 'badge-success' : ''}">${Math.round(totalItems ? (checkedItems / totalItems) * 100 : 0)} %</span>
-        </div>
-
-        <div class="grid-2" style="gap:6px;">
-          <button type="button" class="chip grocery-scope-btn ${n.groceryScope === 'week' ? 'active' : ''}" data-scope="week" style="padding:8px; text-align:center;">📅 Semaine (7 jours)</button>
-          <button type="button" class="chip grocery-scope-btn ${n.groceryScope === '3days' ? 'active' : ''}" data-scope="3days" style="padding:8px; text-align:center;">⚡ 3 prochains jours</button>
-        </div>
-
-        <div class="grid-2" style="gap:6px;">
-          <button id="btn-share-grocery" type="button" class="btn btn-primary" style="padding:10px; font-size:12px;">📋 Copier / Partager</button>
-          <button id="btn-uncheck-grocery" type="button" class="btn-ghost" style="padding:10px; font-size:12px;">↺ Tout décocher</button>
-        </div>
+      <!-- 3. VIEW MODE SWITCHER : PAR RAYON · STOCK DU MOIS · PAR MAGASIN -->
+      <div class="subtab-bar" role="tablist">
+        <button type="button" class="subtab-btn grocery-view-btn ${groceryView === 'aisle' ? 'active' : ''}" data-gview="aisle">🥬 Par rayon</button>
+        <button type="button" class="subtab-btn grocery-view-btn ${groceryView === 'monthly' ? 'active' : ''}" data-gview="monthly">📦 Stock Mois</button>
+        <button type="button" class="subtab-btn grocery-view-btn ${groceryView === 'store' ? 'active' : ''}" data-gview="store">🗺️ Par magasin</button>
       </div>
 
-      <!-- 4. AISLES (INCLUDING DEDICATED 🕌 BOUCHERIE HALAL) -->
-      ${groups.map(group => `
-        <section class="card card-compact stack-sm ${group.id === 'halal_butcher' ? 'aisle-halal-card' : ''}">
+      <!-- VIEW A : PAR RAYON (DEFAULT) -->
+      ${groceryView === 'aisle' ? `
+        <div class="card card-compact stack-sm">
           <div class="row-between">
-            <div class="text-sm" style="font-weight:800;">${escapeHtml(group.displayLabel)}</div>
-            <span class="text-xs muted tabular" style="font-weight:700;">
-              ${formatEuro(group.subtotal)} · ${group.items.filter(it => n.groceryChecked[it.key]).length}/${group.items.length}
-            </span>
+            <div class="text-xs muted tabular" style="font-weight:700;">${checkedItems} / ${totalItems} articles dans ton panier</div>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="chip grocery-scope-btn ${n.groceryScope === 'week' ? 'active' : ''}" data-scope="week" style="padding:4px 8px; font-size:11px;">7j</button>
+              <button type="button" class="chip grocery-scope-btn ${n.groceryScope === '3days' ? 'active' : ''}" data-scope="3days" style="padding:4px 8px; font-size:11px;">3j</button>
+            </div>
           </div>
-          <div class="stack-sm" style="gap:6px;">
-            ${group.items.map(it => {
-              const checked = Boolean(n.groceryChecked[it.key]);
-              const isSwapOpen = activeGroceryPanel && activeGroceryPanel.key === it.key && activeGroceryPanel.mode === 'swap';
-              const isPromoOpen = activeGroceryPanel && activeGroceryPanel.key === it.key && activeGroceryPanel.mode === 'promo';
-              const swaps = INGREDIENT_SWAPS[it.origName] || [];
-              const promoQ = buildPromoQuery(it, n.filters.halal);
-              const liveState = it.opTag ? livePriceCache[it.opTag] : null;
-              const isLiveLoading = it.opTag ? Boolean(livePriceLoading[it.opTag]) : false;
-              const needText = formatQty(it.qty, it.unit);
-              const showNeedHint = it.buyLabel !== needText;
-              return `
-                <div class="grocery-item-wrap">
-                  <div class="grocery-row-shell ${checked ? 'checked' : ''} ${it.owned ? 'pantry-owned' : ''}">
-                    <button type="button" class="grocery-check-zone" data-gkey="${escapeHtml(it.key)}">
-                      <span class="grocery-box">${checked ? '✓' : ''}</span>
-                      <div class="min-w-0" style="flex:1; text-align:left;">
-                        <div class="truncate" style="font-weight:700; font-size:13px;">
-                          ${escapeHtml(it.name)}
-                          ${it.owned ? `<span class="pantry-tag">🏠 chez moi</span>` : ''}
-                          ${it.swapped ? `<span class="swap-tag">remplacé</span>` : ''}
-                          ${it.storeLabel ? `<span class="store-source-tag">${escapeHtml(it.storeLabel)}</span>` : ''}
-                        </div>
-                        <div class="text-xs muted tabular" style="font-size:11px;">
-                          ${it.owned
-                            ? `<span>Déjà en stock · <strong style="color:#7dd3fc;">0,00 €</strong></span>`
-                            : `<span><strong>${escapeHtml(it.buyLabel)}</strong>${showNeedHint ? ` <span style="opacity:0.75;">(recette : ${escapeHtml(needText)})</span>` : ''} · <strong style="color:${it.customPrice !== null ? '#4ade80' : 'var(--fg)'};">${it.customPrice !== null ? '🏷️ ' : '~'}${formatEuro(it.price)}</strong></span>`
-                          }
-                        </div>
-                      </div>
-                    </button>
-                    <div class="grocery-item-actions">
-                      ${it.pantry ? `<button type="button" class="grocery-mini-btn pantry-mini-btn ${it.owned ? 'active' : ''}" data-gkey="${escapeHtml(it.key)}" title="${it.owned ? 'Remettre dans la liste à acheter' : 'Déjà dans mon placard (0 €)'}">🏠</button>` : ''}
-                      <button type="button" class="grocery-mini-btn ${isSwapOpen ? 'active' : ''}" data-action="swap" data-gkey="${escapeHtml(it.key)}" title="Remplacer l'article ou modifier le prix">🔄</button>
-                      <button type="button" class="grocery-mini-btn ${isPromoOpen ? 'active' : ''}" data-action="promo" data-gkey="${escapeHtml(it.key)}" data-optag="${escapeHtml(it.opTag || '')}" title="Voir les vrais prix relevés en France & promos Bonial">🏷️</button>
-                    </div>
-                  </div>
-
-                  ${isSwapOpen ? `
-                    <div class="grocery-drawer stack-sm">
-                      <div class="row-between">
-                        <span class="eyebrow" style="font-size:10px;">Remplacer « ${escapeHtml(it.origName)} »</span>
-                        <button type="button" class="text-xs muted close-gdrawer-btn" style="font-weight:700;">✕</button>
-                      </div>
-
-                      ${swaps.length ? `
-                        <div class="stack-sm" style="gap:5px;">
-                          ${swaps.map(sw => {
-                            const swPack = computePackPurchase(sw.name, it.qty, it.unit);
-                            const delta = +(it.origPrice - swPack.totalPrice).toFixed(2);
-                            return `
-                              <button type="button" class="swap-option-btn" data-gkey="${escapeHtml(it.key)}" data-swname="${escapeHtml(sw.name)}" data-swaisle="${escapeHtml(sw.aisle || it.origAisle)}">
-                                <div class="min-w-0" style="text-align:left;">
-                                  <div class="text-xs truncate" style="font-weight:800; color:var(--fg);">${escapeHtml(sw.name)}</div>
-                                  <div class="text-xs muted" style="font-size:10.5px;">${escapeHtml(swPack.buyLabel)} · ${escapeHtml(sw.badge)}</div>
-                                </div>
-                                <div class="tabular" style="text-align:right; flex-shrink:0;">
-                                  <div class="text-xs" style="font-weight:800; color:var(--fg);">~${formatEuro(swPack.totalPrice)}</div>
-                                  ${delta > 0.15 ? `<div style="font-size:10px; font-weight:800; color:#4ade80;">−${formatEuro(delta)}</div>` : ''}
-                                </div>
-                              </button>
-                            `;
-                          }).join('')}
-                        </div>
-                      ` : ''}
-
-                      <div class="stack-sm" style="gap:6px; padding-top:6px; border-top:1px solid var(--border);">
-                        <div class="text-xs muted" style="font-weight:700; font-size:11px;">Ou personnaliser (autre article / vrai prix en rayon) :</div>
-                        <div style="display:flex; gap:6px;">
-                          <input type="text" class="form-input custom-swap-name" style="padding:7px 9px; font-size:12px; flex:1;" value="${escapeHtml(it.name)}" placeholder="Nom du produit…" />
-                          <input type="number" step="0.05" min="0" max="500" class="form-input tabular custom-swap-price" style="width:76px; padding:7px 8px; font-size:12px;" value="${it.rawPrice.toFixed(2)}" placeholder="€" />
-                        </div>
-                        <div style="display:flex; gap:6px;">
-                          <button type="button" class="btn btn-primary apply-custom-swap-btn" data-gkey="${escapeHtml(it.key)}" data-aisle="${escapeHtml(it.aisle)}" style="flex:1; padding:8px; font-size:11.5px;">✓ Appliquer</button>
-                          ${(it.swapped || it.customPrice !== null) ? `
-                            <button type="button" class="btn-ghost restore-item-btn" data-gkey="${escapeHtml(it.key)}" style="padding:8px 10px; font-size:11.5px;">↩ Origine</button>
-                          ` : ''}
-                        </div>
-                      </div>
-                    </div>
-                  ` : ''}
-
-                  ${isPromoOpen ? `
-                    <div class="grocery-drawer stack-sm">
-                      <div class="row-between">
-                        <span class="eyebrow" style="font-size:10px;">🧾 Vrais prix France · ${escapeHtml(it.name)}</span>
-                        <button type="button" class="text-xs muted close-gdrawer-btn" style="font-weight:700;">✕</button>
-                      </div>
-
-                      <!-- LIVE OPEN PRICES FRANCE TICKETS -->
-                      ${isLiveLoading ? `
-                        <div class="text-xs muted" style="padding:6px 0;">⏳ Recherche des derniers tickets Carrefour, Leclerc, Lidl, Intermarché…</div>
-                      ` : liveState && liveState.items && liveState.items.length ? `
-                        <div class="stack-sm" style="gap:5px;">
-                          ${liveState.items.slice(0, 4).map(tk => {
-                            const totalForPacks = +(tk.price * it.packs).toFixed(2);
-                            const shortStore = tk.store.replace(/^Centre commercial\s+/i, '').slice(0, 20);
-                            return `
-                              <div class="live-ticket-row ${tk.discounted ? 'is-promo' : ''}">
-                                <div class="min-w-0" style="flex:1;">
-                                  <div class="text-xs truncate" style="font-weight:800; color:var(--fg);">
-                                    ${tk.discounted ? `<span class="live-promo-pill">PROMO</span>` : ''}${escapeHtml(tk.prod)}${tk.qty ? ` · ${escapeHtml(tk.qty)}` : ''}
-                                  </div>
-                                  <div class="text-xs muted truncate" style="font-size:10.5px;">
-                                    ${escapeHtml(shortStore)}${tk.city ? ` (${escapeHtml(tk.city)})` : ''} · ${escapeHtml(tk.date)}
-                                  </div>
-                                </div>
-                                <button type="button" class="btn-ghost apply-live-price-btn tabular"
-                                  data-gkey="${escapeHtml(it.key)}"
-                                  data-aisle="${escapeHtml(it.aisle)}"
-                                  data-name="${escapeHtml(it.name)}"
-                                  data-price="${totalForPacks.toFixed(2)}"
-                                  data-store="${escapeHtml(shortStore)}"
-                                  style="padding:5px 8px; font-size:11px; white-space:nowrap; border-color:rgba(34,197,94,0.5); color:#4ade80;">
-                                  ${formatEuro(tk.price)} ✓
-                                </button>
-                              </div>
-                            `;
-                          }).join('')}
-                        </div>
-                        <div class="text-xs muted" style="font-size:10px;">
-                          Source : tickets de caisse réels Open Prices France${it.packs > 1 ? ` (×${it.packs} packs appliqués au clic)` : ''}.
-                        </div>
-                      ` : `
-                        <div class="text-xs muted" style="font-size:11px;">
-                          ${liveState && liveState.error ? escapeHtml(liveState.error) : 'Aucun ticket récent trouvé pour cette catégorie — consulte les catalogues promos ci-dessous.'}
-                        </div>
-                      `}
-
-                      <div class="eyebrow" style="font-size:10px; padding-top:6px; border-top:1px solid var(--border);">Catalogues promos en cours</div>
-                      <div class="promo-chips-row">
-                        ${PROMO_STORES.map(st => `
-                          <a href="${st.searchUrl(promoQ, it.bonialSlug)}" target="_blank" rel="noopener noreferrer" class="promo-store-link">
-                            <span>${st.icon}</span>
-                            <span>${escapeHtml(st.name)} ↗</span>
-                          </a>
-                        `).join('')}
-                        <a href="https://www.google.com/search?q=${encodeURIComponent(promoQ + ' promo prix')}" target="_blank" rel="noopener noreferrer" class="promo-store-link">
-                          <span>🔍</span>
-                          <span>Google Promos ↗</span>
-                        </a>
-                      </div>
-                    </div>
-                  ` : ''}
-                </div>
-              `;
-            }).join('')}
+          <div class="grid-2" style="gap:6px;">
+            <button id="btn-share-grocery" type="button" class="btn btn-primary" style="padding:9px; font-size:12px;">📋 Copier / Partager</button>
+            <button id="btn-uncheck-grocery" type="button" class="btn-ghost" style="padding:9px; font-size:12px;">↺ Tout décocher</button>
           </div>
+        </div>
+
+        ${groups.map(group => `
+          <section class="card card-compact stack-sm ${group.id === 'halal_butcher' ? 'aisle-halal-card' : ''}">
+            <div class="row-between">
+              <div class="text-sm" style="font-weight:800;">${escapeHtml(group.displayLabel)}</div>
+              <span class="text-xs muted tabular" style="font-weight:700;">
+                ${formatEuro(group.subtotal)} · ${group.items.filter(it => n.groceryChecked[it.key]).length}/${group.items.length}
+              </span>
+            </div>
+            <div class="stack-sm" style="gap:6px;">
+              ${group.items.map(it => renderGroceryRow(it, n, INGREDIENT_SWAPS[it.origName] || [], computePackPurchase, FRENCH_STORES)).join('')}
+            </div>
+          </section>
+        `).join('')}
+      ` : ''}
+
+      <!-- VIEW B : STOCK DU MOIS (ACHATS EN GROS -25% À -40% AU KILO) -->
+      ${groceryView === 'monthly' ? `
+        <section class="card card-compact stack-sm">
+          <div class="row-between">
+            <div>
+              <div class="eyebrow">Achats en gros · 1× par mois</div>
+              <div class="h3 tabular">~${formatEuro(groups.monthlyTotalFull)} <span class="muted text-xs" style="font-weight:700;">(soit ~${formatEuro(groups.monthlyAmortizedWeek)}/sem)</span></div>
+            </div>
+            <span class="badge badge-success">Éco en gros</span>
+          </div>
+          <p class="text-xs muted" style="margin:0;">
+            Achète ces produits 1 fois par mois en grand format (sac de riz 5 kg, colis poulet Halal à congeler, lots de thon/avoine) pour économiser jusqu’à 35 %. Appuie sur <strong>🏠</strong> dès que tu l’as en stock pour le mois.
+          </p>
         </section>
-      `).join('')}
+
+        <section class="card card-compact stack-sm">
+          ${groups.monthlyItems.length === 0 ? `
+            <div class="text-xs muted" style="text-align:center; padding:12px;">Aucun produit de stock mensuel dans ce menu.</div>
+          ` : `
+            <div class="stack-sm" style="gap:7px;">
+              ${groups.monthlyItems.map(mi => `
+                <div class="grocery-row-shell ${mi.owned ? 'pantry-owned' : ''}">
+                  <button type="button" class="grocery-check-zone monthly-stock-btn" data-mkey="${escapeHtml(mi.key)}">
+                    <span class="grocery-box" style="${mi.owned ? 'background:#38bdf8; border-color:#38bdf8;' : ''}">${mi.owned ? '🏠' : ''}</span>
+                    <div class="min-w-0" style="flex:1; text-align:left;">
+                      <div class="truncate" style="font-weight:800; font-size:13px;">
+                        ${escapeHtml(mi.name)}
+                        <span class="store-source-tag">${escapeHtml(mi.store)}</span>
+                      </div>
+                      <div class="text-xs muted tabular" style="font-size:11px;">
+                        <strong>${escapeHtml(mi.bulkLabel)}</strong> · <strong style="color:${mi.owned ? '#7dd3fc' : 'var(--fg)'};">${mi.owned ? 'En stock (0 €)' : `~${formatEuro(mi.bulkTotal)}`}</strong>
+                        ${!mi.owned ? ` <span style="opacity:0.75;">(÷4 = ${formatEuro(mi.weekShare)}/sem)</span>` : ''}
+                      </div>
+                      <div class="text-xs muted" style="font-size:10.5px; opacity:0.85;">💡 ${escapeHtml(mi.tip)}</div>
+                    </div>
+                  </button>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </section>
+      ` : ''}
+
+      <!-- VIEW C : PAR MAGASIN LE MOINS CHER -->
+      ${groceryView === 'store' ? `
+        <section class="card card-compact stack-sm">
+          <div class="row-between">
+            <div>
+              <div class="eyebrow">Tournée courses optimisée</div>
+              <div class="h3">🗺️ Où acheter le moins cher</div>
+            </div>
+            <button id="btn-compare-openprices" type="button" class="btn-ghost" style="padding:6px 9px; font-size:11px; border-color:rgba(34,197,94,0.45); color:#4ade80;" ${compareAllBusy ? 'disabled' : ''}>
+              ${compareAllBusy ? '⏳ Comparaison…' : '📡 Tickets France'}
+            </button>
+          </div>
+          <p class="text-xs muted" style="margin:0;">
+            Tes prix scannés dans <strong>Ma Base Prix</strong> sont prioritaires. Appuie sur <strong>📡 Tickets France</strong> pour comparer aussi avec les derniers tickets Lidl, Carrefour, Leclerc et Intermarché.
+          </p>
+        </section>
+
+        ${groups.byStore.map(bucket => {
+          const stMeta = FRENCH_STORES.find(s => s.id.toLowerCase() === bucket.store.toLowerCase());
+          const icon = stMeta ? stMeta.icon : '🏪';
+          return `
+            <section class="card card-compact stack-sm ${bucket.store === 'Boucherie Halal' ? 'aisle-halal-card' : ''}">
+              <div class="row-between">
+                <div class="text-sm" style="font-weight:800;">${icon} ${escapeHtml(bucket.store)}</div>
+                <span class="badge tabular" style="font-size:11px;">${bucket.items.length} art. · ~${formatEuro(bucket.subtotal)}</span>
+              </div>
+              <div class="stack-sm" style="gap:6px;">
+                ${bucket.items.map(it => renderGroceryRow(it, n, INGREDIENT_SWAPS[it.origName] || [], computePackPurchase, FRENCH_STORES)).join('')}
+              </div>
+            </section>
+          `;
+        }).join('')}
+      ` : ''}
     `;
   }
 
@@ -1138,7 +1678,7 @@ window.FORGE_NUTRITION = (() => {
         </div>
 
         <p class="text-xs muted" style="margin:0;">
-          Prends ton assiette en photo : Gemini Vision estime les calories, protéines, glucides et lipides automatiquement (photo compressée ~90 Ko).
+          Prends ton assiette en photo : Gemini Vision estime les calories et macros automatiquement (photo compressée ~90 Ko). Cette même clé sert aussi pour scanner tes tickets de caisse & captures Bonial dans <strong>🛒 Courses</strong>.
         </p>
 
         ${(keyPanelOpen || !hasKey) ? `
@@ -1203,11 +1743,6 @@ window.FORGE_NUTRITION = (() => {
                   <input id="ai-f" type="number" min="0" max="250" class="form-input tabular" style="padding:7px 9px; margin-top:2px;" value="${photoAnalysis.fat}" />
                 </label>
               </div>
-              ${photoAnalysis.items && photoAnalysis.items.length ? `
-                <div class="text-xs muted" style="padding-top:4px;">
-                  ${photoAnalysis.items.map(it => `${escapeHtml(it.name)} (~${Math.round(Number(it.grams) || 0)}g · ${Math.round(Number(it.kcal) || 0)} kcal)`).join(' · ')}
-                </div>
-              ` : ''}
               ${photoAnalysis.coachTip ? `<div class="coach-banner" style="font-size:12px;">💡 ${escapeHtml(photoAnalysis.coachTip)}</div>` : ''}
               <button id="btn-confirm-ai-meal" type="button" class="btn btn-success" style="padding:11px; font-size:13px;">
                 ✓ Ajouter au journal d’aujourd’hui
@@ -1264,9 +1799,7 @@ window.FORGE_NUTRITION = (() => {
               <div class="row-between" style="gap:6px;">
                 <span class="text-xs muted">Portion (g) :</span>
                 <div style="display:flex; gap:5px; align-items:center;">
-                  ${[50, 100, 150, 200].map(g => `
-                    <button type="button" class="chip off-gram-btn ${offSelected.grams === g ? 'active' : ''}" data-grams="${g}" style="padding:4px 8px; font-size:11px;">${g}g</button>
-                  `).join('')}
+                  ${[50, 100, 150, 200].map(g => `<button type="button" class="chip off-gram-btn ${offSelected.grams === g ? 'active' : ''}" data-grams="${g}" style="padding:4px 8px; font-size:11px;">${g}g</button>`).join('')}
                   <input id="input-off-grams" type="number" min="5" max="1500" class="form-input tabular" style="width:62px; padding:5px 6px; font-size:12px; text-align:center;" value="${offSelected.grams}" />
                 </div>
               </div>
@@ -1318,7 +1851,6 @@ window.FORGE_NUTRITION = (() => {
           <div class="h3">📓 Journal d’aujourd’hui</div>
           <span class="text-xs muted tabular">${plannedTodayItems.length + todayLog.extras.length} entrée(s)</span>
         </div>
-
         ${(plannedTodayItems.length === 0 && todayLog.extras.length === 0) ? `
           <div class="subpanel text-xs muted" style="text-align:center; padding:14px;">
             Rien d’enregistré aujourd’hui. Coche un plat dans <strong>Menu 7j</strong> ou scanne ton assiette ci-dessus !
@@ -1331,7 +1863,7 @@ window.FORGE_NUTRITION = (() => {
                   <div class="text-xs truncate" style="font-weight:800;">${it.icon} ${escapeHtml(it.name)}</div>
                   <div class="text-xs muted tabular" style="font-size:11px;">${it.kcal} kcal · P ${it.p}g · G ${it.c}g · L ${it.f}g</div>
                 </div>
-                <button type="button" class="btn-ghost remove-planned-btn" data-slot="${it.slotId}" style="padding:5px 8px; font-size:11px; color:#f87171;" title="Retirer">✕</button>
+                <button type="button" class="btn-ghost remove-planned-btn" data-slot="${it.slotId}" style="padding:5px 8px; font-size:11px; color:#f87171;">✕</button>
               </div>
             `).join('')}
             ${todayLog.extras.map(ex => `
@@ -1340,7 +1872,7 @@ window.FORGE_NUTRITION = (() => {
                   <div class="text-xs truncate" style="font-weight:800;">${ex.source === 'gemini' ? '📸' : ex.source === 'off' ? '🏷️' : '➕'} ${escapeHtml(ex.name)}</div>
                   <div class="text-xs muted tabular" style="font-size:11px;">${ex.kcal} kcal · P ${ex.p}g · G ${ex.c}g · L ${ex.f}g</div>
                 </div>
-                <button type="button" class="btn-ghost remove-extra-btn" data-eid="${escapeHtml(ex.id)}" style="padding:5px 8px; font-size:11px; color:#f87171;" title="Supprimer">🗑️</button>
+                <button type="button" class="btn-ghost remove-extra-btn" data-eid="${escapeHtml(ex.id)}" style="padding:5px 8px; font-size:11px; color:#f87171;">🗑️</button>
               </div>
             `).join('')}
           </div>
@@ -1350,7 +1882,7 @@ window.FORGE_NUTRITION = (() => {
   }
 
   /* ============================================================
-     MAIN RENDER ENTRYPOINT
+     MAIN RENDER & EVENT BINDINGS
      ============================================================ */
   function renderNutritionView(ctx) {
     stopBarcodeCamera();
@@ -1368,7 +1900,6 @@ window.FORGE_NUTRITION = (() => {
     ctx.setNavState('nutrition', true);
 
     ctx.mainEl.innerHTML = `
-      <!-- HERO DAILY MACROS CARD -->
       <section class="card stack-sm">
         <div class="row-between">
           <div>
@@ -1391,7 +1922,6 @@ window.FORGE_NUTRITION = (() => {
         </div>
       </section>
 
-      <!-- SUB-TAB SWITCHER -->
       <div class="subtab-bar" role="tablist">
         <button type="button" class="subtab-btn ${activeSubTab === 'plan' ? 'active' : ''}" data-subtab="plan">📅 Menu 7j</button>
         <button type="button" class="subtab-btn ${activeSubTab === 'grocery' ? 'active' : ''}" data-subtab="grocery">🛒 Courses</button>
@@ -1407,8 +1937,7 @@ window.FORGE_NUTRITION = (() => {
   }
 
   function bindNutritionEvents(ctx, n, targets) {
-    // Subtab switcher
-    document.querySelectorAll('.subtab-btn').forEach(btn => {
+    document.querySelectorAll('.subtab-btn[data-subtab]').forEach(btn => {
       btn.addEventListener('click', () => {
         activeSubTab = btn.dataset.subtab;
         lastBudgetToast = '';
@@ -1416,13 +1945,13 @@ window.FORGE_NUTRITION = (() => {
       });
     });
 
-    /* --- PLAN 7J EVENTS --- */
+    /* --- PLAN 7J --- */
     if (activeSubTab === 'plan') {
       document.querySelectorAll('.diet-filter-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           const key = btn.dataset.filter;
           n.filters[key] = !n.filters[key];
-          n.weekPlan = generateWeekPlan(n.filters, n.weekPlan);
+          n.weekPlan = generateWeekPlan(n.filters, n.weekPlan, n.weeklyBudget, n.householdSize);
           n.groceryChecked = {};
           n.grocerySwaps = {};
           ctx.saveState();
@@ -1433,7 +1962,7 @@ window.FORGE_NUTRITION = (() => {
       const regenBtn = document.getElementById('btn-regen-week');
       if (regenBtn) {
         regenBtn.addEventListener('click', () => {
-          n.weekPlan = generateWeekPlan(n.filters, n.weekPlan);
+          n.weekPlan = generateWeekPlan(n.filters, n.weekPlan, n.weeklyBudget, n.householdSize);
           n.groceryChecked = {};
           n.grocerySwaps = {};
           ctx.saveState();
@@ -1494,8 +2023,16 @@ window.FORGE_NUTRITION = (() => {
       });
     }
 
-    /* --- GROCERY + BUDGET + SWAPS + PROMOS EVENTS --- */
+    /* --- COURSES + STOCK MOIS + BASE PRIX + PAR MAGASIN --- */
     if (activeSubTab === 'grocery') {
+      document.querySelectorAll('.grocery-view-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          groceryView = btn.dataset.gview;
+          activeGroceryPanel = null;
+          renderNutritionView(ctx);
+        });
+      });
+
       const persMinus = document.getElementById('btn-pers-minus');
       const persPlus = document.getElementById('btn-pers-plus');
       if (persMinus) {
@@ -1548,13 +2085,15 @@ window.FORGE_NUTRITION = (() => {
           groups.forEach(g => {
             g.items.forEach(it => {
               if (!it.pantry) return;
-              if (turnOff) delete n.pantryOwned[it.key];
-              else n.pantryOwned[it.key] = true;
+              it.origKeys.forEach(k => {
+                if (turnOff) delete n.pantryOwned[k];
+                else n.pantryOwned[k] = true;
+              });
             });
           });
           lastBudgetToast = turnOff
-            ? '🛒 Tous les produits de placard ont été remis dans la liste à acheter.'
-            : '🏠 Placards exclus (miel, huile, avoine, riz…) : ton budget affiche uniquement le frais à acheter !';
+            ? '🛒 Produits de placard remis dans la liste à acheter.'
+            : '🏠 Placards exclus (0 €) : ton budget affiche uniquement le reste à acheter !';
           ctx.saveState();
           renderNutritionView(ctx);
         });
@@ -1564,11 +2103,9 @@ window.FORGE_NUTRITION = (() => {
       if (optBtn) {
         optBtn.addEventListener('click', () => {
           const res = optimizeGroceryBudget(n, targets.scaleFactor);
-          if (res.swappedCount > 0) {
-            lastBudgetToast = `⚡ ${res.swappedCount} article(s) optimisés en mode éco/Halal (−${formatEuro(res.savedTotal)} économisés) !`;
-          } else {
-            lastBudgetToast = '✓ Ta liste est déjà au tarif le plus économique ! Active aussi « 💸 Petit budget » dans Menu 7j.';
-          }
+          lastBudgetToast = res.swappedCount > 0
+            ? `⚡ ${res.swappedCount} article(s) optimisés éco/Halal (−${formatEuro(res.savedTotal)} économisés) !`
+            : '✓ Ta liste est déjà au tarif le plus économique ! Pense aussi à l’onglet « 📦 Stock Mois » pour acheter en gros.';
           ctx.saveState();
           renderNutritionView(ctx);
         });
@@ -1585,30 +2122,147 @@ window.FORGE_NUTRITION = (() => {
         });
       }
 
-      const togglePromoBar = document.getElementById('btn-toggle-promo-bar');
-      if (togglePromoBar) {
-        togglePromoBar.addEventListener('click', () => {
-          promoCatalogOpen = !promoCatalogOpen;
+      // Toggle Receipt Scanner & Price Book
+      const toggleScannerBtn = document.getElementById('btn-toggle-price-scanner');
+      if (toggleScannerBtn) {
+        toggleScannerBtn.addEventListener('click', () => {
+          priceScannerOpen = !priceScannerOpen;
+          if (priceScannerOpen) priceBookOpen = false;
+          renderNutritionView(ctx);
+        });
+      }
+      const toggleBookBtn = document.getElementById('btn-toggle-price-book');
+      if (toggleBookBtn) {
+        toggleBookBtn.addEventListener('click', () => {
+          priceBookOpen = !priceBookOpen;
+          if (priceBookOpen) priceScannerOpen = false;
           renderNutritionView(ctx);
         });
       }
 
-      const promoSearchBtn = document.getElementById('btn-promo-search-go');
-      const promoSearchInput = document.getElementById('input-promo-search');
-      const openPromoSearch = () => {
-        const q = (promoSearchInput?.value || '').trim();
-        const slug = q.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-        const url = slug
-          ? `https://www.bonial.fr/Promos/${encodeURIComponent(slug)}`
-          : 'https://www.bonial.fr/Categories/Supermarches';
-        window.open(url, '_blank', 'noopener,noreferrer');
+      // Receipt / Bonial screenshot OCR upload
+      const handleReceiptFile = async (file) => {
+        if (!file) return;
+        const apiKey = getLocalGeminiKey();
+        if (!apiKey) {
+          receiptError = 'Ajoute d’abord ta clé Google AI Studio dans l’onglet 📸 Scanner.';
+          renderNutritionView(ctx);
+          return;
+        }
+        receiptBusy = true;
+        receiptError = '';
+        renderNutritionView(ctx);
+        try {
+          const comp = await compressImageFile(file, 1200, 0.84);
+          const res = await analyzePriceImageWithGemini(comp.base64, n.geminiModel, apiKey);
+          receiptResult = { ...res, previewUrl: comp.dataUrl, sizeKb: comp.sizeKb };
+        } catch (err) {
+          receiptError = err.message || 'Erreur lors de la lecture du ticket/catalogue.';
+        } finally {
+          receiptBusy = false;
+          renderNutritionView(ctx);
+        }
       };
-      if (promoSearchBtn) promoSearchBtn.addEventListener('click', openPromoSearch);
-      if (promoSearchInput) {
-        promoSearchInput.addEventListener('keydown', e => {
-          if (e.key === 'Enter') { e.preventDefault(); openPromoSearch(); }
+
+      const rCamBtn = document.getElementById('btn-receipt-cam');
+      const rGalBtn = document.getElementById('btn-receipt-gal');
+      const rCamInp = document.getElementById('input-receipt-cam');
+      const rGalInp = document.getElementById('input-receipt-gal');
+      if (rCamBtn && rCamInp) rCamBtn.addEventListener('click', () => rCamInp.click());
+      if (rGalBtn && rGalInp) rGalBtn.addEventListener('click', () => rGalInp.click());
+      if (rCamInp) rCamInp.addEventListener('change', e => handleReceiptFile(e.target.files?.[0]));
+      if (rGalInp) rGalInp.addEventListener('change', e => handleReceiptFile(e.target.files?.[0]));
+
+      const discardReceiptBtn = document.getElementById('btn-discard-receipt');
+      if (discardReceiptBtn) {
+        discardReceiptBtn.addEventListener('click', () => {
+          receiptResult = null;
+          renderNutritionView(ctx);
         });
       }
+
+      const saveReceiptBtn = document.getElementById('btn-save-receipt-items');
+      if (saveReceiptBtn && receiptResult) {
+        saveReceiptBtn.addEventListener('click', () => {
+          const store = document.getElementById('receipt-store-select')?.value || receiptResult.store || 'Supermarché';
+          let savedCount = 0;
+          receiptResult.items.forEach((ri, idx) => {
+            const chk = document.querySelector(`.receipt-item-chk[data-ridx="${idx}"]`);
+            if (chk && !chk.checked) return;
+            const priceInp = document.querySelector(`.receipt-item-price[data-ridx="${idx}"]`);
+            const matchSel = document.querySelector(`.receipt-item-match[data-ridx="${idx}"]`);
+            const finalPrice = Number(priceInp?.value || ri.price);
+            const targetName = (matchSel?.value || '').trim() || ri.name;
+            if (finalPrice > 0) {
+              recordUserPrice(n, {
+                name: targetName,
+                store,
+                price: finalPrice,
+                packLabel: ri.packLabel,
+                date: receiptResult.date,
+                promo: ri.promo,
+                promoNote: ri.promoNote,
+                validUntil: ri.validUntil
+              });
+              savedCount++;
+            }
+          });
+          receiptResult = null;
+          priceScannerOpen = false;
+          lastBudgetToast = `🗂️ ${savedCount} prix réel(s) enregistrés chez ${store} dans ta Base Prix !`;
+          ctx.saveState();
+          renderNutritionView(ctx);
+        });
+      }
+
+      // Manual Price Book Add & Delete
+      const pbManualBtn = document.getElementById('btn-pb-manual-save');
+      if (pbManualBtn) {
+        pbManualBtn.addEventListener('click', () => {
+          const name = document.getElementById('pb-add-ing')?.value || '';
+          const store = document.getElementById('pb-add-store')?.value || 'Lidl';
+          const price = Number(String(document.getElementById('pb-add-price')?.value || '').replace(',', '.'));
+          if (!name || Number.isNaN(price) || price <= 0) return;
+          recordUserPrice(n, { name, store, price });
+          lastBudgetToast = `🗂️ Prix enregistré : ${name} à ${formatEuro(price)} chez ${store}.`;
+          ctx.saveState();
+          renderNutritionView(ctx);
+        });
+      }
+
+      document.querySelectorAll('.pb-del-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          delete n.priceBook[btn.dataset.pbkey];
+          ctx.saveState();
+          renderNutritionView(ctx);
+        });
+      });
+
+      // Compare ALL items against Open Prices France
+      const compareAllBtn = document.getElementById('btn-compare-openprices');
+      if (compareAllBtn) {
+        compareAllBtn.addEventListener('click', async () => {
+          const groups = buildGroceryList(n, targets.scaleFactor);
+          const tags = [...new Set(groups.flatMap(g => g.items.map(it => it.opTag)).filter(Boolean))].slice(0, 12);
+          compareAllBusy = true;
+          renderNutritionView(ctx);
+          await Promise.all(tags.map(t => fetchLiveFrenchPrices(t)));
+          compareAllBusy = false;
+          lastBudgetToast = `📡 Comparaison effectuée sur ${tags.length} catégories avec les derniers tickets France !`;
+          renderNutritionView(ctx);
+        });
+      }
+
+      // Monthly Stock toggle
+      document.querySelectorAll('.monthly-stock-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const k = btn.dataset.mkey;
+          if (n.monthlyStockOwned[k]) delete n.monthlyStockOwned[k];
+          else n.monthlyStockOwned[k] = true;
+          ctx.saveState();
+          renderNutritionView(ctx);
+        });
+      });
 
       document.querySelectorAll('.grocery-scope-btn').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -1662,20 +2316,35 @@ window.FORGE_NUTRITION = (() => {
         });
       });
 
+      // Quick save real price inside item 🏷️ drawer -> saves to Price Book!
+      document.querySelectorAll('.quick-pb-save-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const drawer = btn.closest('.grocery-drawer');
+          const store = drawer?.querySelector('.quick-pb-store')?.value || 'Carrefour';
+          const price = Number(String(drawer?.querySelector('.quick-pb-price')?.value || '').replace(',', '.'));
+          const name = btn.dataset.name || '';
+          const pack = btn.dataset.pack || '';
+          if (!name || Number.isNaN(price) || price <= 0) return;
+          recordUserPrice(n, { name, store, price, packLabel: pack });
+          delete n.pantryOwned[btn.dataset.gkey];
+          activeGroceryPanel = null;
+          lastBudgetToast = `🗂️ Enregistré : ${name} à ${formatEuro(price)} (${store}) !`;
+          ctx.saveState();
+          renderNutritionView(ctx);
+        });
+      });
+
+      // Apply live Open Prices ticket -> also saves to Price Book!
       document.querySelectorAll('.apply-live-price-btn').forEach(btn => {
         btn.addEventListener('click', () => {
-          const key = btn.dataset.gkey;
           const price = Number(btn.dataset.price);
-          const store = btn.dataset.store || '';
+          const store = btn.dataset.store || 'Supermarché';
           const name = btn.dataset.name || '';
-          if (Number.isNaN(price) || price < 0) return;
-          delete n.pantryOwned[key];
-          n.grocerySwaps[key] = {
-            name,
-            aisle: btn.dataset.aisle,
-            customPrice: +price.toFixed(2),
-            storeLabel: store
-          };
+          const pack = btn.dataset.pack || '';
+          const promo = btn.dataset.promo === '1';
+          if (Number.isNaN(price) || price <= 0) return;
+          recordUserPrice(n, { name, store, price, packLabel: pack, promo });
+          delete n.pantryOwned[btn.dataset.gkey];
           activeGroceryPanel = null;
           lastBudgetToast = `🏷️ Prix réel appliqué : ${formatEuro(price)} (${store}) pour « ${name} ».`;
           ctx.saveState();
@@ -1693,12 +2362,7 @@ window.FORGE_NUTRITION = (() => {
       document.querySelectorAll('.swap-option-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           const key = btn.dataset.gkey;
-          n.grocerySwaps[key] = {
-            name: btn.dataset.swname,
-            aisle: btn.dataset.swaisle,
-            customPrice: null,
-            storeLabel: ''
-          };
+          n.grocerySwaps[key] = { name: btn.dataset.swname, aisle: btn.dataset.swaisle, customPrice: null, storeLabel: '' };
           activeGroceryPanel = null;
           lastBudgetToast = `🔄 Article remplacé par « ${btn.dataset.swname} ».`;
           ctx.saveState();
@@ -1751,10 +2415,9 @@ window.FORGE_NUTRITION = (() => {
       if (shareBtn) {
         shareBtn.addEventListener('click', async () => {
           const groups = buildGroceryList(n, targets.scaleFactor);
-          const scopeLbl = n.groceryScope === '3days' ? '3 prochains jours' : 'Semaine (7 jours)';
           const lines = [
-            `🛒 LISTE DE COURSES FORGE (${scopeLbl} · ${groups.persons} pers.)`,
-            `💰 Estimé caisse (packs réels) : ~${formatEuro(groups.totalCost)} (Budget : ${n.weeklyBudget} €/sem)`,
+            `🛒 LISTE DE COURSES FORGE (${groups.persons} pers.)`,
+            `💰 Budget hebdo : ~${formatEuro(groups.totalCost)} (Frais ${formatEuro(groups.freshTotal)} + Part Stock Mois ${formatEuro(groups.monthlyAmortizedWeek)})`,
             ''
           ];
           groups.forEach(g => {
@@ -1769,52 +2432,33 @@ window.FORGE_NUTRITION = (() => {
           });
           const text = lines.join('\n').trim();
           try {
-            if (navigator.share) {
-              await navigator.share({ title: 'Liste de courses FORGE', text });
-              return;
-            }
+            if (navigator.share) { await navigator.share({ title: 'Liste de courses FORGE', text }); return; }
             if (navigator.clipboard && navigator.clipboard.writeText) {
               await navigator.clipboard.writeText(text);
               shareBtn.textContent = '✓ Liste copiée !';
               setTimeout(() => { shareBtn.textContent = '📋 Copier / Partager'; }, 2000);
-              return;
             }
           } catch (e) {}
         });
       }
     }
 
-    /* --- SCANNER & JOURNAL EVENTS --- */
+    /* --- SCANNER & JOURNAL --- */
     if (activeSubTab === 'scanner') {
       const toggleKeyBtn = document.getElementById('btn-toggle-gemini-key');
-      if (toggleKeyBtn) {
-        toggleKeyBtn.addEventListener('click', () => {
-          keyPanelOpen = !keyPanelOpen;
-          renderNutritionView(ctx);
-        });
-      }
+      if (toggleKeyBtn) toggleKeyBtn.addEventListener('click', () => { keyPanelOpen = !keyPanelOpen; renderNutritionView(ctx); });
 
       const eyeBtn = document.getElementById('btn-toggle-key-eye');
-      if (eyeBtn) {
-        eyeBtn.addEventListener('click', () => {
-          showKeyPlain = !showKeyPlain;
-          renderNutritionView(ctx);
-        });
-      }
+      if (eyeBtn) eyeBtn.addEventListener('click', () => { showKeyPlain = !showKeyPlain; renderNutritionView(ctx); });
 
       document.querySelectorAll('.gemini-model-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-          n.geminiModel = btn.dataset.model;
-          ctx.saveState();
-          renderNutritionView(ctx);
-        });
+        btn.addEventListener('click', () => { n.geminiModel = btn.dataset.model; ctx.saveState(); renderNutritionView(ctx); });
       });
 
       const saveKeyBtn = document.getElementById('btn-save-gemini-key');
       if (saveKeyBtn) {
         saveKeyBtn.addEventListener('click', () => {
-          const inp = document.getElementById('input-gemini-key');
-          setLocalGeminiKey(inp ? inp.value : '');
+          setLocalGeminiKey(document.getElementById('input-gemini-key')?.value || '');
           keyPanelOpen = false;
           photoError = '';
           renderNutritionView(ctx);
@@ -1823,11 +2467,7 @@ window.FORGE_NUTRITION = (() => {
 
       const clearKeyBtn = document.getElementById('btn-clear-gemini-key');
       if (clearKeyBtn) {
-        clearKeyBtn.addEventListener('click', () => {
-          setLocalGeminiKey('');
-          keyPanelOpen = true;
-          renderNutritionView(ctx);
-        });
+        clearKeyBtn.addEventListener('click', () => { setLocalGeminiKey(''); keyPanelOpen = true; renderNutritionView(ctx); });
       }
 
       const handlePhotoFile = async (file) => {
@@ -1835,7 +2475,7 @@ window.FORGE_NUTRITION = (() => {
         const apiKey = getLocalGeminiKey();
         if (!apiKey) {
           keyPanelOpen = true;
-          photoError = 'Ajoute d’abord ta clé Google AI Studio juste au-dessus pour activer l’analyse photo IA.';
+          photoError = 'Ajoute d’abord ta clé Google AI Studio juste au-dessus.';
           renderNutritionView(ctx);
           return;
         }
@@ -1845,13 +2485,8 @@ window.FORGE_NUTRITION = (() => {
         try {
           const comp = await compressImageFile(file, 768, 0.8);
           const gObj = ctx.getActiveGoal();
-          const goalLabel = gObj.short || gObj.label || 'Sèche';
-          const result = await analyzeMealPhotoWithGemini(comp.base64, n.geminiModel, apiKey, goalLabel);
-          photoAnalysis = {
-            ...result,
-            previewUrl: comp.dataUrl,
-            sizeKb: comp.sizeKb
-          };
+          const result = await analyzeMealPhotoWithGemini(comp.base64, n.geminiModel, apiKey, gObj.short || gObj.label || 'Sèche');
+          photoAnalysis = { ...result, previewUrl: comp.dataUrl, sizeKb: comp.sizeKb };
         } catch (err) {
           photoError = err.message || 'Erreur lors de l’analyse photo.';
         } finally {
@@ -1864,19 +2499,13 @@ window.FORGE_NUTRITION = (() => {
       const galInput = document.getElementById('input-meal-gallery');
       const camBtn = document.getElementById('btn-take-meal-photo');
       const galBtn = document.getElementById('btn-pick-meal-gallery');
-
       if (camBtn && camInput) camBtn.addEventListener('click', () => camInput.click());
       if (galBtn && galInput) galBtn.addEventListener('click', () => galInput.click());
       if (camInput) camInput.addEventListener('change', e => handlePhotoFile(e.target.files?.[0]));
       if (galInput) galInput.addEventListener('change', e => handlePhotoFile(e.target.files?.[0]));
 
       const discardPhotoBtn = document.getElementById('btn-discard-photo');
-      if (discardPhotoBtn) {
-        discardPhotoBtn.addEventListener('click', () => {
-          photoAnalysis = null;
-          renderNutritionView(ctx);
-        });
-      }
+      if (discardPhotoBtn) discardPhotoBtn.addEventListener('click', () => { photoAnalysis = null; renderNutritionView(ctx); });
 
       const confirmAiBtn = document.getElementById('btn-confirm-ai-meal');
       if (confirmAiBtn && photoAnalysis) {
@@ -1895,7 +2524,6 @@ window.FORGE_NUTRITION = (() => {
         });
       }
 
-      // Open Food Facts search
       const runOffSearch = async (qOverride) => {
         const inp = document.getElementById('input-off-query');
         offQuery = (qOverride !== undefined ? qOverride : (inp ? inp.value : '')).trim();
@@ -1906,11 +2534,8 @@ window.FORGE_NUTRITION = (() => {
         renderNutritionView(ctx);
         try {
           offResults = await searchOpenFoodFacts(offQuery);
-          if (offResults.length === 1) {
-            offSelected = { ...offResults[0] };
-          } else if (offResults.length === 0) {
-            offError = 'Aucun produit trouvé. Essaie un autre nom ou code-barres.';
-          }
+          if (offResults.length === 1) offSelected = { ...offResults[0] };
+          else if (offResults.length === 0) offError = 'Aucun produit trouvé.';
         } catch (err) {
           offError = err.message || 'Impossible de contacter Open Food Facts.';
         } finally {
@@ -1922,36 +2547,20 @@ window.FORGE_NUTRITION = (() => {
       const offBtn = document.getElementById('btn-off-search');
       const offInput = document.getElementById('input-off-query');
       if (offBtn) offBtn.addEventListener('click', () => runOffSearch());
-      if (offInput) {
-        offInput.addEventListener('keydown', e => {
-          if (e.key === 'Enter') { e.preventDefault(); runOffSearch(); }
-        });
-      }
+      if (offInput) offInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); runOffSearch(); } });
 
       document.querySelectorAll('.off-pick-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           const prod = offResults[Number(btn.dataset.idx)];
-          if (prod) {
-            offSelected = { ...prod };
-            renderNutritionView(ctx);
-          }
+          if (prod) { offSelected = { ...prod }; renderNutritionView(ctx); }
         });
       });
 
       const clearOffSel = document.getElementById('btn-clear-off-sel');
-      if (clearOffSel) {
-        clearOffSel.addEventListener('click', () => {
-          offSelected = null;
-          renderNutritionView(ctx);
-        });
-      }
+      if (clearOffSel) clearOffSel.addEventListener('click', () => { offSelected = null; renderNutritionView(ctx); });
 
       document.querySelectorAll('.off-gram-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-          if (!offSelected) return;
-          offSelected.grams = Number(btn.dataset.grams) || 100;
-          renderNutritionView(ctx);
-        });
+        btn.addEventListener('click', () => { if (offSelected) { offSelected.grams = Number(btn.dataset.grams) || 100; renderNutritionView(ctx); } });
       });
 
       const gramsInp = document.getElementById('input-off-grams');
@@ -1976,21 +2585,17 @@ window.FORGE_NUTRITION = (() => {
             f: Math.round(offSelected.f100 * factor),
             source: 'off'
           });
-          offSelected = null;
-          offResults = [];
-          offQuery = '';
+          offSelected = null; offResults = []; offQuery = '';
           syncDailyHabitsFromNutrition(ctx, targets);
           ctx.saveState();
           renderNutritionView(ctx);
         });
       }
 
-      // Live Camera BarcodeDetector
       const startCamBtn = document.getElementById('btn-start-barcode-cam');
       const stopCamBtn = document.getElementById('btn-stop-barcode-cam');
       const camBox = document.getElementById('barcode-cam-box');
       const videoEl = document.getElementById('barcode-video');
-
       if (startCamBtn && camBox && videoEl && 'BarcodeDetector' in window) {
         startCamBtn.addEventListener('click', async () => {
           try {
@@ -2020,14 +2625,8 @@ window.FORGE_NUTRITION = (() => {
           }
         });
       }
-      if (stopCamBtn && camBox) {
-        stopCamBtn.addEventListener('click', () => {
-          stopBarcodeCamera();
-          camBox.classList.add('hidden');
-        });
-      }
+      if (stopCamBtn && camBox) stopCamBtn.addEventListener('click', () => { stopBarcodeCamera(); camBox.classList.add('hidden'); });
 
-      // Quick Manual Add
       const manualBtn = document.getElementById('btn-manual-add');
       if (manualBtn) {
         manualBtn.addEventListener('click', () => {
@@ -2039,8 +2638,7 @@ window.FORGE_NUTRITION = (() => {
           log.extras.unshift({
             id: `man_${Date.now()}`,
             name: name || 'Repas rapide',
-            kcal,
-            p,
+            kcal, p,
             c: Math.max(0, Math.round((kcal - p * 4) * 0.55 / 4)),
             f: Math.max(0, Math.round((kcal - p * 4) * 0.45 / 9)),
             source: 'manual'
@@ -2051,16 +2649,9 @@ window.FORGE_NUTRITION = (() => {
         });
       }
 
-      // Remove Journal Entries
       document.querySelectorAll('.remove-planned-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const log = getDayLog(n, ctx.todayIsoKey());
-          delete log.planned[btn.dataset.slot];
-          ctx.saveState();
-          renderNutritionView(ctx);
-        });
+        btn.addEventListener('click', () => { delete getDayLog(n, ctx.todayIsoKey()).planned[btn.dataset.slot]; ctx.saveState(); renderNutritionView(ctx); });
       });
-
       document.querySelectorAll('.remove-extra-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           const log = getDayLog(n, ctx.todayIsoKey());
@@ -2077,6 +2668,8 @@ window.FORGE_NUTRITION = (() => {
     generateWeekPlan,
     buildGroceryList,
     optimizeGroceryBudget,
+    recordUserPrice,
+    matchIngredientName,
     scaleMeal,
     renderNutritionView,
     stopBarcodeCamera

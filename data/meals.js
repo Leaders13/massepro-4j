@@ -792,23 +792,59 @@ window.FORGE_MEALS = (() => {
     ]
   };
 
-  function slugForBonial(text) {
-    return String(text || '')
-      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-zA-Z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'Promos';
-  }
+  // Formats ÉCONOMIQUES EN GROS (Stock du Mois — achetés 1×/mois, beaucoup moins chers au kilo !)
+  const MONTHLY_BULK = {
+    'Escalope de poulet': { label: 'Colis 2,5 kg poulet Halal (congélo)', size: 2500, unit: 'g', price: 19.50, store: 'Boucherie Halal', tip: 'Congèle en sachets de 400–500 g : ~7,80 €/kg au lieu de 11 €/kg' },
+    'Cuisses de poulet désossées (Halal)': { label: 'Colis 3 kg cuisses Halal (congélo)', size: 3000, unit: 'g', price: 16.50, store: 'Boucherie Halal', tip: '~5,50 €/kg en gros chez le boucher Halal' },
+    'Escalope de dinde': { label: 'Colis 2 kg dinde Halal (congélo)', size: 2000, unit: 'g', price: 16.90, store: 'Boucherie Halal', tip: 'Portionne et congèle pour le mois' },
+    'Steak haché 5% MG': { label: 'Colis 1,5 kg bœuf haché Halal (congélo)', size: 1500, unit: 'g', price: 18.90, store: 'Boucherie Halal', tip: 'Demande au boucher de hacher maigre et congèle en portions' },
+    'Steak haché 10% MG (Halal)': { label: 'Colis 1,5 kg bœuf haché Halal (congélo)', size: 1500, unit: 'g', price: 15.50, store: 'Boucherie Halal', tip: 'Idéal en gros à congeler' },
+    'Thon au naturel (boîte)': { label: 'Lot 6 boîtes thon (6×160 g)', size: 960, unit: 'g', price: 8.90, store: 'Lidl / Leclerc', tip: 'Se garde 2 ans en placard' },
+    'Filet de maquereau (boîte)': { label: 'Lot 4 boîtes maquereau', size: 680, unit: 'g', price: 5.90, store: 'Lidl / Leclerc', tip: 'Oméga-3 à petit prix' },
+    'Colin d’Alaska surgelé': { label: 'Sachet familial 1 kg surgelé', size: 1000, unit: 'g', price: 7.50, store: 'Lidl / Carrefour', tip: 'Toujours prêt au congélateur' },
+    'Riz basmati (cru)': { label: 'Sac familial 5 kg riz basmati', size: 5000, unit: 'g', price: 9.90, store: 'Épicerie / Leclerc', tip: '~1,98 €/kg au lieu de 2,80 €/kg' },
+    'Riz long blanc (cru)': { label: 'Sac familial 5 kg riz long', size: 5000, unit: 'g', price: 7.50, store: 'Épicerie / Lidl', tip: '~1,50 €/kg en sac de 5 kg' },
+    'Pâtes complètes (crues)': { label: 'Lot 4 paquets (2 kg)', size: 2000, unit: 'g', price: 4.40, store: 'Lidl / Leclerc', tip: 'Se garde toute l’année' },
+    'Semoule complète (crue)': { label: 'Lot 2 boîtes (1 kg)', size: 1000, unit: 'g', price: 2.20, store: 'Carrefour / Leclerc', tip: 'Prête en 5 min' },
+    'Quinoa (cru)': { label: 'Sachet 1 kg quinoa', size: 1000, unit: 'g', price: 5.80, store: 'Leclerc / Auchan', tip: 'Moins cher en format 1 kg' },
+    'Flocons d’avoine': { label: 'Lot 4 paquets (2 kg)', size: 2000, unit: 'g', price: 3.40, store: 'Lidl', tip: '~0,85 € le paquet de 500 g chez Lidl' },
+    'Muesli sans sucre ajouté': { label: 'Lot 2 paquets (1 kg)', size: 1000, unit: 'g', price: 5.20, store: 'Lidl / Carrefour', tip: 'Format éco 1 kg' },
+    'Lentilles corail (crues)': { label: 'Lot 2 sachets (1 kg)', size: 1000, unit: 'g', price: 3.10, store: 'Lidl / Épicerie', tip: 'Protéines ultra économiques' },
+    'Pois chiches cuits': { label: 'Lot 3 boîtes (3×400 g)', size: 1200, unit: 'g', price: 2.95, store: 'Lidl / Leclerc', tip: 'Prêts en 2 min' },
+    'Haricots rouges cuits': { label: 'Lot 3 boîtes (3×400 g)', size: 1200, unit: 'g', price: 2.85, store: 'Lidl / Leclerc', tip: 'Parfait pour bowls' },
+    'Coulis de tomate': { label: 'Lot 3 briques (1,5 kg)', size: 1500, unit: 'g', price: 3.60, store: 'Lidl / Carrefour', tip: 'Base sauces express' },
+    'Huile d’olive': { label: 'Bouteille 1 L huile d’olive', size: 1000, unit: 'ml', price: 7.45, store: 'Lidl / Leclerc', tip: 'Dure 1 à 2 mois' },
+    'Huile de colza': { label: 'Bouteille 1 L huile de colza', size: 1000, unit: 'ml', price: 2.95, store: 'Lidl / Carrefour', tip: 'Riche en Oméga-3' },
+    'Miel': { label: 'Pot 500 g miel de fleurs', size: 500, unit: 'g', price: 5.20, store: 'Lidl / Intermarché', tip: 'Dure 1 à 2 mois' },
+    'Beurre de cacahuète 100%': { label: 'Grand pot 500 g / 1 kg', size: 500, unit: 'g', price: 4.20, store: 'Lidl / Action', tip: 'Dure tout le mois' },
+    'Amandes nature': { label: 'Sachet 500 g amandes', size: 500, unit: 'g', price: 6.20, store: 'Lidl / Aldi', tip: 'Moins cher en gros sachet' },
+    'Cacahuètes nature non salées': { label: 'Sachet 500 g cacahuètes', size: 500, unit: 'g', price: 2.50, store: 'Lidl / Épicerie', tip: '2× moins cher que les amandes' },
+    'Noix (cerneaux)': { label: 'Sachet 400 g noix', size: 400, unit: 'g', price: 5.80, store: 'Lidl / Leclerc', tip: 'Dure tout le mois' },
+    'Cacao en poudre non sucré': { label: 'Boîte 250 g cacao pur', size: 250, unit: 'g', price: 2.95, store: 'Lidl / Carrefour', tip: 'Dure 2 mois' },
+    'Graines de chia': { label: 'Sachet 300 g chia', size: 300, unit: 'g', price: 3.20, store: 'Lidl / Action', tip: 'Dure 2 mois' }
+  };
 
-  // Enseignes & catalogues promos France (URLs vérifiées HTTP 200)
-  const PROMO_STORES = [
-    { id: 'bonial', name: 'Bonial Promos', icon: '🏷️', desc: 'Catalogues promos autour de toi', searchUrl: (q, slug) => `https://www.bonial.fr/Promos/${encodeURIComponent(slug || slugForBonial(q))}`, homeUrl: 'https://www.bonial.fr/Categories/Supermarches' },
-    { id: 'leclerc', name: 'E.Leclerc', icon: '🔵', desc: 'Drive & prix bas', searchUrl: q => `https://www.e.leclerc/recherche?q=${encodeURIComponent(q)}`, homeUrl: 'https://www.e.leclerc/cat/promotions' },
-    { id: 'carrefour', name: 'Carrefour', icon: '🔴', desc: 'Promos & rayon Halal', searchUrl: q => `https://www.carrefour.fr/s?q=${encodeURIComponent(q)}`, homeUrl: 'https://www.carrefour.fr/promotions' },
-    { id: 'lidl', name: 'Lidl', icon: '🟡', desc: 'Offres & arrivages', searchUrl: q => `https://www.lidl.fr/q/search?q=${encodeURIComponent(q)}`, homeUrl: 'https://www.lidl.fr/c/offres-de-la-semaine/s10008785' },
-    { id: 'auchan', name: 'Auchan', icon: '🟢', desc: 'Courses & promos', searchUrl: q => `https://www.auchan.fr/recherche?text=${encodeURIComponent(q)}`, homeUrl: 'https://www.auchan.fr/promotions' },
-    { id: 'intermarche', name: 'Intermarché', icon: '🟠', desc: 'Promos producteurs', searchUrl: q => `https://www.intermarche.com/recherche/${encodeURIComponent(q)}`, homeUrl: 'https://www.intermarche.com/bons-plans' },
-    { id: 'anticrise', name: 'Anti-Crise', icon: '💥', desc: 'Bons plans & catalogues', searchUrl: q => `https://www.anti-crise.fr/?s=${encodeURIComponent(q)}`, homeUrl: 'https://www.anti-crise.fr/catalogues/' }
+  // Enseignes France reconnues pour la Base Prix Perso et le tri « Par magasin le moins cher »
+  const FRENCH_STORES = [
+    { id: 'Lidl', icon: '🟡', color: '#facc15' },
+    { id: 'Carrefour', icon: '🔴', color: '#ef4444' },
+    { id: 'E.Leclerc', icon: '🔵', color: '#3b82f6' },
+    { id: 'Intermarché', icon: '🟠', color: '#fb923c' },
+    { id: 'Auchan', icon: '🟢', color: '#22c55e' },
+    { id: 'Aldi', icon: '🔷', color: '#38bdf8' },
+    { id: 'Boucherie Halal', icon: '🕌', color: '#4ade80' },
+    { id: 'Épicerie / Marché', icon: '🥬', color: '#a3e635' }
   ];
+
+  // Magasin recommandé par défaut si l'utilisateur n'a pas encore scanné de ticket pour cet article
+  const DEFAULT_STORE_BY_AISLE = {
+    halal_butcher: 'Boucherie Halal',
+    protein: 'Lidl',
+    fresh: 'Lidl',
+    produce: 'Épicerie / Marché',
+    grocery: 'E.Leclerc',
+    extras: 'Lidl'
+  };
 
   // Coût proportionnel (pour estimer le coût d'un repas seul sur Menu 7j)
   function estimateIngredientPrice(name, qty, unit) {
@@ -823,9 +859,35 @@ window.FORGE_MEALS = (() => {
     return +(qty * entry.rate).toFixed(2);
   }
 
-  // Coût RÉEL en caisse au vrai conditionnement vendu en supermarché (ex. 1 pot 375 g de miel = 4,95 €, jamais 72 g = 0,76 €)
+  // Coût RÉEL en caisse au vrai conditionnement vendu en supermarché (ex. 1 pot 375 g de miel = 4,95 €, boîtes de 6/12/18 œufs)
   function computePackPurchase(name, neededQty, unit) {
     const entry = INGREDIENT_PRICES[name];
+    if (name === 'Œufs') {
+      const q = Math.max(1, Math.ceil(neededQty));
+      if (q <= 6) {
+        return { packs: 1, buyLabel: '1 boîte de 6', packPrice: 2.15, totalPrice: 2.15, pantry: false, opTag: 'en:eggs' };
+      }
+      if (q <= 12) {
+        return { packs: 1, buyLabel: '1 boîte de 12', packPrice: 3.75, totalPrice: 3.75, pantry: false, opTag: 'en:eggs' };
+      }
+      if (q <= 18) {
+        return { packs: 1, buyLabel: '1 boîte de 18', packPrice: 4.69, totalPrice: 4.69, pantry: false, opTag: 'en:eggs' };
+      }
+      const boxes18 = Math.floor(q / 18);
+      const rem = q - boxes18 * 18;
+      if (rem === 0) {
+        return { packs: boxes18, buyLabel: `${boxes18} × boîte de 18`, packPrice: 4.69, totalPrice: +(boxes18 * 4.69).toFixed(2), pantry: false, opTag: 'en:eggs' };
+      }
+      if (rem <= 6) {
+        return { packs: boxes18 + 1, buyLabel: `${boxes18} boîte(s) de 18 + 1 de 6`, packPrice: 4.69, totalPrice: +(boxes18 * 4.69 + 2.15).toFixed(2), pantry: false, opTag: 'en:eggs' };
+      }
+      if (rem <= 12) {
+        return { packs: boxes18 + 1, buyLabel: `${boxes18} boîte(s) de 18 + 1 de 12`, packPrice: 4.69, totalPrice: +(boxes18 * 4.69 + 3.75).toFixed(2), pantry: false, opTag: 'en:eggs' };
+      }
+      const total18 = boxes18 + 1;
+      return { packs: total18, buyLabel: `${total18} × boîte de 18`, packPrice: 4.69, totalPrice: +(total18 * 4.69).toFixed(2), pantry: false, opTag: 'en:eggs' };
+    }
+
     if (!entry || !entry.packSize || !entry.packPrice) {
       const est = estimateIngredientPrice(name, neededQty, unit);
       return {
@@ -834,8 +896,7 @@ window.FORGE_MEALS = (() => {
         packPrice: est,
         totalPrice: est,
         pantry: false,
-        opTag: null,
-        bonialSlug: slugForBonial(name)
+        opTag: null
       };
     }
 
@@ -856,8 +917,7 @@ window.FORGE_MEALS = (() => {
       packPrice: entry.packPrice,
       totalPrice,
       pantry: Boolean(entry.pantry),
-      opTag: entry.opTag || null,
-      bonialSlug: entry.bonial || slugForBonial(name)
+      opTag: entry.opTag || null
     };
   }
 
@@ -883,7 +943,9 @@ window.FORGE_MEALS = (() => {
     HALAL_MEAT_NAMES,
     INGREDIENT_PRICES,
     INGREDIENT_SWAPS,
-    PROMO_STORES,
+    MONTHLY_BULK,
+    FRENCH_STORES,
+    DEFAULT_STORE_BY_AISLE,
     estimateIngredientPrice,
     computePackPurchase
   };

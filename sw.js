@@ -1,12 +1,12 @@
-const CACHE_NAME = 'forge-pwa-v14';
+const CACHE_NAME = 'forge-pwa-v15';
 const CORE_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=14',
-  './data/program.js?v=14',
-  './data/meals.js?v=14',
-  './nutrition.js?v=14',
-  './app.js?v=14',
+  './styles.css?v=15',
+  './data/program.js?v=15',
+  './data/meals.js?v=15',
+  './nutrition.js?v=15',
+  './app.js?v=15',
   './manifest.webmanifest?v=8',
   './assets/icons/icon-192.png?v=8',
   './assets/icons/icon-512.png?v=8'
@@ -37,7 +37,23 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Cache-first for static images & icons; stale-while-revalidate for app files
+  // Network-first for HTML navigation so installed mobile PWAs always get the latest update immediately
+  if (event.request.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('/index.html')) {
+    event.respondWith(
+      fetch(new Request(event.request.url, { cache: 'no-cache' }))
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put('./index.html', copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match('./index.html') || caches.match('./'))
+    );
+    return;
+  }
+
+  // Cache-first for static images, meals & audio assets
   if (url.pathname.includes('/assets/')) {
     event.respondWith(
       caches.match(event.request).then((cached) => {
