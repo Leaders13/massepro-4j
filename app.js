@@ -4,34 +4,45 @@
   const { EXERCISES, CARDIO_FINISHERS, WEEK_PLAN, SCHEME_LABELS, REST_PRESETS } = window.MASSEPRO_DATA;
 
   /* ============================================================
-     1. PERSISTENT STATE (localStorage)
+     1. PERSISTENT STATE (localStorage) + MIGRATIONS
      ============================================================ */
   const STORAGE_KEY = 'massepro_4j_pwa_v1';
 
+  const DEFAULT_PLAYLISTS = [
+    { id: 'preset_gym_lofi', name: 'Focus Salle (Beats)', type: 'video', videoId: 'jfKfPfyJRdk', listId: null, builtIn: true },
+    { id: 'preset_synth', name: 'Synthwave Training', type: 'video', videoId: '4xDzrJKXOOY', listId: null, builtIn: true },
+    { id: 'preset_hiphop', name: 'Hip-Hop Beats 24/7', type: 'video', videoId: '7NOSDKb0HlU', listId: null, builtIn: true }
+  ];
+
+  function todayIsoKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
   function loadState() {
+    let st = null;
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) return JSON.parse(raw);
+      if (raw) st = JSON.parse(raw);
     } catch (e) {}
-    return {
-      soundEnabled: true,
-      voiceEnabled: true,
-      demoViewMode: 'animated',
-      profile: {
-        configured: false,
-        name: '',
-        sex: 'M',       // 'M' | 'F'
-        age: 30,
-        heightCm: 178,
-        weightKg: 82,
-        targetWeightKg: 75,
-        weighIns: []    // [{ date, kg }]
-      },
-      completedThisWeek: {}, // { haut_1: timestamp }
-      exPrefs: {},           // { bench_press: { variantId, mode, restSec } }
-      variantData: {},       // { 'bench_press::barbell': { startWeight, best1RM, nextSuggestedStart } }
-      history: []            // [{ id, title, dayName, date, durationSec, setsDone, volumeKg, strengthKcal, cardioKcal, totalKcal, cardioLabel, prsCount }]
-    };
+
+    if (!st || typeof st !== 'object') st = {};
+    if (typeof st.soundEnabled !== 'boolean') st.soundEnabled = true;
+    if (typeof st.voiceEnabled !== 'boolean') st.voiceEnabled = true;
+    if (!st.demoViewMode) st.demoViewMode = 'animated';
+    if (!st.profile) {
+      st.profile = { configured: false, name: '', sex: 'M', age: 30, heightCm: 178, weightKg: 82, targetWeightKg: 75, weighIns: [] };
+    }
+    if (!Array.isArray(st.profile.weighIns)) st.profile.weighIns = [];
+    if (!st.completedThisWeek) st.completedThisWeek = {};
+    if (!st.exPrefs) st.exPrefs = {};
+    if (!st.variantData) st.variantData = {};
+    if (!Array.isArray(st.history)) st.history = [];
+    if (!st.oneRmHistory) st.oneRmHistory = {};
+    if (!Array.isArray(st.playlists)) st.playlists = [];
+    if (!st.dailyLog) st.dailyLog = {};
+    if (!Array.isArray(st.activeDates)) st.activeDates = [];
+    return st;
   }
 
   function saveState() {
@@ -39,8 +50,42 @@
   }
 
   const appState = loadState();
-  if (!appState.profile) {
-    appState.profile = { configured: false, name: '', sex: 'M', age: 30, heightCm: 178, weightKg: 82, targetWeightKg: 75, weighIns: [] };
+
+  function getTodayDailyLog() {
+    const key = todayIsoKey();
+    if (!appState.dailyLog[key]) {
+      appState.dailyLog[key] = { waterMl: 0, deficit: false, protein: false, sleep: false };
+    }
+    return appState.dailyLog[key];
+  }
+
+  function markTodayActive() {
+    const key = todayIsoKey();
+    if (!appState.activeDates.includes(key)) {
+      appState.activeDates.push(key);
+      appState.activeDates.sort();
+      saveState();
+    }
+  }
+
+  function computeStreak() {
+    const dates = appState.activeDates || [];
+    if (!dates.length) return { totalDays: 0, currentStreak: 0 };
+    const set = new Set(dates);
+    let streak = 0;
+    const d = new Date();
+    // Allow streak to count from today or yesterday
+    let k = todayIsoKey();
+    if (!set.has(k)) {
+      d.setDate(d.getDate() - 1);
+      k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    while (set.has(k)) {
+      streak++;
+      d.setDate(d.getDate() - 1);
+      k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    return { totalDays: dates.length, currentStreak: streak };
   }
 
   /* ============================================================
@@ -65,7 +110,8 @@
       restSec: typeof saved.restSec === 'number' ? saved.restSec : fallbackRestSec,
       startWeight: typeof vSaved.startWeight === 'number' ? vSaved.startWeight : variant.defaultWeight,
       best1RM: vSaved.best1RM || 0,
-      nextSuggestedStart: typeof vSaved.nextSuggestedStart === 'number' ? vSaved.nextSuggestedStart : null
+      nextSuggestedStart: typeof vSaved.nextSuggestedStart === 'number' ? vSaved.nextSuggestedStart : null,
+      machineNote: vSaved.machineNote || ''
     };
   }
 
@@ -106,9 +152,7 @@
       if (mode === 'pyramid_up') {
         const pctSteps = numSets === 3 ? [1.0, 1.09, 1.18] : [1.0, 1.08, 1.16, 1.25];
         let calcW = roundToStep(w0 * (pctSteps[i] ?? (1 + i * 0.08)), step);
-        if (i > 0 && w0 > 0 && calcW <= sets[i - 1].weight) {
-          calcW = +(sets[i - 1].weight + step).toFixed(1);
-        }
+        if (i > 0 && w0 > 0 && calcW <= sets[i - 1].weight) calcW = +(sets[i - 1].weight + step).toFixed(1);
         targetW = calcW;
         const repCurve = isVolume
           ? (numSets === 3 ? [15, 12, 10] : [15, 12, 10, 8])
@@ -118,9 +162,7 @@
       } else if (mode === 'pyramid_full') {
         const pctSteps = numSets === 3 ? [1.0, 1.15, 1.0] : [1.0, 1.12, 1.22, 0.95];
         let calcW = roundToStep(w0 * (pctSteps[i] ?? 1.0), step);
-        if (i > 0 && i < numSets - 1 && w0 > 0 && calcW <= sets[i - 1].weight) {
-          calcW = +(sets[i - 1].weight + step).toFixed(1);
-        }
+        if (i > 0 && i < numSets - 1 && w0 > 0 && calcW <= sets[i - 1].weight) calcW = +(sets[i - 1].weight + step).toFixed(1);
         targetW = calcW;
         const repCurve = isVolume
           ? (numSets === 3 ? [14, 10, 15] : [14, 10, 8, 15])
@@ -130,9 +172,7 @@
       } else if (mode === 'reverse_pyramid') {
         const pctSteps = numSets === 3 ? [1.0, 0.91, 0.82] : [1.0, 0.92, 0.85, 0.78];
         let calcW = roundToStep(w0 * (pctSteps[i] ?? 0.8), step);
-        if (i > 0 && w0 > step && calcW >= sets[i - 1].weight) {
-          calcW = Math.max(0, +(sets[i - 1].weight - step).toFixed(1));
-        }
+        if (i > 0 && w0 > step && calcW >= sets[i - 1].weight) calcW = Math.max(0, +(sets[i - 1].weight - step).toFixed(1));
         targetW = calcW;
         const repCurve = isVolume
           ? (numSets === 3 ? [10, 12, 15] : [8, 10, 12, 15])
@@ -150,6 +190,18 @@
     return sets;
   }
 
+  function computeWarmupSets(exId, variantId, workingStartWeight) {
+    const variant = getVariantObj(exId, variantId);
+    const step = variant?.stepKg || 2.5;
+    const minW = variant?.equipmentType === 'barbell' ? (variant.barWeight || 20) : step;
+    const w50 = Math.max(minW, roundToStep(workingStartWeight * 0.5, step));
+    const w75 = Math.max(minW, roundToStep(workingStartWeight * 0.75, step));
+    return [
+      { label: 'Série de chauffe 1 (50 %)', weight: Math.min(w50, workingStartWeight), reps: 10, note: 'Amplitude complète, tempo lent' },
+      { label: 'Série de chauffe 2 (75 %)', weight: Math.min(w75, workingStartWeight), reps: 5, note: 'Active le système nerveux sans fatiguer' }
+    ];
+  }
+
   function computePlatesPerSide(totalWeight, barWeight = 20) {
     if (!barWeight || totalWeight <= barWeight) return null;
     let perSide = (totalWeight - barWeight) / 2;
@@ -164,24 +216,20 @@
     return plates.length ? plates : null;
   }
 
-  // Physiological Calorie Calculations (Profile-aware)
   function calcStrengthKcal(durationSec, met = 5.5, setsDone = 14) {
     const w = Math.max(40, Number(appState.profile.weightKg) || 80);
-    // Combine time-based MET expenditure with active set intensity floor
     const effectiveHours = Math.max(durationSec / 3600, (setsDone * 2.4) / 60);
     const sexFactor = appState.profile.sex === 'F' ? 0.92 : 1.0;
     return Math.round(met * w * effectiveHours * sexFactor);
   }
 
-  // ACSM Metabolic Equation for Inclined Walking: VO2 = 3.5 + 0.1*v + 1.8*v*grade
   function calcCardioKcalPerMin(cardioId, inclinePct = 15, speedKmh = 4.0) {
     const w = Math.max(40, Number(appState.profile.weightKg) || 80);
     const sexFactor = appState.profile.sex === 'F' ? 0.92 : 1.0;
     if (cardioId === 'treadmill_incline') {
       const speedMPerMin = (speedKmh * 1000) / 60;
-      const grade = inclinePct / 100;
-      const vo2 = 3.5 + 0.1 * speedMPerMin + 1.8 * speedMPerMin * grade; // mL/kg/min
-      return ((vo2 * w) / 200) * sexFactor; // kcal/min
+      const vo2 = 3.5 + 0.1 * speedMPerMin + 1.8 * speedMPerMin * (inclinePct / 100);
+      return ((vo2 * w) / 200) * sexFactor;
     }
     const met = CARDIO_FINISHERS[cardioId]?.met || 7.5;
     return ((met * 3.5 * w) / 200) * sexFactor;
@@ -193,9 +241,8 @@
     const h = Math.max(120, Number(p.heightCm) || 175);
     const a = Math.max(14, Number(p.age) || 30);
     const bmi = w / ((h / 100) ** 2);
-    // Mifflin-St Jeor BMR
     const bmr = Math.round(10 * w + 6.25 * h - 5 * a + (p.sex === 'F' ? -161 : 5));
-    const tdee = Math.round(bmr * 1.55); // active 4x/week
+    const tdee = Math.round(bmr * 1.55);
     const cutTarget = Math.max(1400, tdee - 400);
     const proteinG = Math.round(w * 1.85);
     return { bmi: bmi.toFixed(1), bmr, tdee, cutTarget, proteinG };
@@ -213,8 +260,155 @@
     return r === 0 ? `${m} min` : `${m}m${String(r).padStart(2, '0')}`;
   }
 
+  function escapeHtml(str) {
+    return String(str || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
   /* ============================================================
-     3. AUDIO, FRENCH VOICE & WAKE LOCK ENGINE
+     3. SVG PROGRESS CHARTS (WEIGHT LOSS, 1RM STRENGTH, CALORIES)
+     ============================================================ */
+  function renderWeightChartSvg() {
+    const pts = [...(appState.profile.weighIns || [])].reverse();
+    const target = Number(appState.profile.targetWeightKg) || 75;
+    if (pts.length === 0) {
+      pts.push({ date: 'Aujourd’hui', kg: Number(appState.profile.weightKg) || 82 });
+    }
+
+    const values = pts.map(p => Number(p.kg)).concat([target]);
+    const minV = Math.floor(Math.min(...values) - 1.5);
+    const maxV = Math.ceil(Math.max(...values) + 1.5);
+    const span = Math.max(2, maxV - minV);
+
+    const W = 340, H = 135, padL = 34, padR = 14, padT = 16, padB = 24;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const yFor = v => padT + plotH * (1 - (v - minV) / span);
+    const xFor = i => pts.length === 1 ? padL + plotW / 2 : padL + (plotW * i) / (pts.length - 1);
+
+    const targetY = yFor(target);
+    const coords = pts.map((p, i) => ({ x: xFor(i), y: yFor(Number(p.kg)), ...p }));
+    const poly = coords.map(c => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+    const area = coords.length > 1
+      ? `${coords[0].x.toFixed(1)},${padT + plotH} ${poly} ${coords[coords.length - 1].x.toFixed(1)},${padT + plotH}`
+      : '';
+
+    return `
+      <div class="chart-box">
+        <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Courbe d'évolution du poids">
+          <!-- Target dashed line -->
+          <line x1="${padL}" y1="${targetY.toFixed(1)}" x2="${W - padR}" y2="${targetY.toFixed(1)}" stroke="#22c55e" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.8"/>
+          <text x="${W - padR}" y="${(targetY - 4).toFixed(1)}" text-anchor="end" fill="#4ade80" font-size="11" font-weight="700">Obj. ${target} kg</text>
+
+          <!-- Y labels -->
+          <text x="${padL - 5}" y="${padT + 4}" text-anchor="end" fill="#9aa4b2" font-size="11">${maxV}</text>
+          <text x="${padL - 5}" y="${padT + plotH}" text-anchor="end" fill="#9aa4b2" font-size="11">${minV}</text>
+
+          ${area ? `<polygon points="${area}" fill="#e53935" opacity="0.12"/>` : ''}
+          ${coords.length > 1 ? `<polyline points="${poly}" fill="none" stroke="#e53935" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>` : ''}
+
+          ${coords.map((c, idx) => `
+            <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4" fill="#e53935" stroke="#0b0d10" stroke-width="1.5"/>
+            ${(idx === 0 || idx === coords.length - 1) ? `
+              <text x="${c.x.toFixed(1)}" y="${(c.y - 8).toFixed(1)}" text-anchor="middle" fill="#f3f5f8" font-size="11" font-weight="800">${c.kg}</text>
+              <text x="${c.x.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#9aa4b2" font-size="11">${escapeHtml(c.date.slice(0, 7))}</text>
+            ` : ''}
+          `).join('')}
+        </svg>
+      </div>
+    `;
+  }
+
+  function renderOneRmChartSvg(exId) {
+    const list = appState.oneRmHistory[exId] || [];
+    if (list.length === 0) {
+      return `
+        <div class="subpanel text-xs muted" style="text-align:center; padding:16px;">
+          Valide une séance contenant <strong>${EXERCISES[exId]?.name || ''}</strong> pour tracer ta courbe de force 1RM ici.
+        </div>
+      `;
+    }
+    const pts = list.slice(-10);
+    const vals = pts.map(p => p.oneRm);
+    const minV = Math.max(0, Math.floor(Math.min(...vals) - 5));
+    const maxV = Math.ceil(Math.max(...vals) + 5);
+    const span = Math.max(4, maxV - minV);
+
+    const W = 340, H = 130, padL = 34, padR = 16, padT = 18, padB = 24;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const yFor = v => padT + plotH * (1 - (v - minV) / span);
+    const xFor = i => pts.length === 1 ? padL + plotW / 2 : padL + (plotW * i) / (pts.length - 1);
+
+    const coords = pts.map((p, i) => ({ x: xFor(i), y: yFor(p.oneRm), ...p }));
+    const poly = coords.map(c => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+    const area = coords.length > 1
+      ? `${coords[0].x.toFixed(1)},${padT + plotH} ${poly} ${coords[coords.length - 1].x.toFixed(1)},${padT + plotH}`
+      : '';
+
+    return `
+      <div class="chart-box">
+        <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Courbe 1RM estimé">
+          <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="#262c36" stroke-width="1"/>
+          <text x="${padL - 5}" y="${padT + 4}" text-anchor="end" fill="#9aa4b2" font-size="11">${maxV}</text>
+          <text x="${padL - 5}" y="${padT + plotH}" text-anchor="end" fill="#9aa4b2" font-size="11">${minV}</text>
+          ${area ? `<polygon points="${area}" fill="#22c55e" opacity="0.14"/>` : ''}
+          ${coords.length > 1 ? `<polyline points="${poly}" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>` : ''}
+          ${coords.map((c, idx) => `
+            <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4" fill="#22c55e" stroke="#0b0d10" stroke-width="1.5"/>
+            ${(idx === 0 || idx === coords.length - 1) ? `
+              <text x="${c.x.toFixed(1)}" y="${(c.y - 8).toFixed(1)}" text-anchor="middle" fill="#4ade80" font-size="11" font-weight="800">${c.oneRm} kg</text>
+              <text x="${c.x.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#9aa4b2" font-size="11">${escapeHtml(c.date.slice(0, 6))}</text>
+            ` : ''}
+          `).join('')}
+        </svg>
+      </div>
+    `;
+  }
+
+  function renderCaloriesBarChartSvg() {
+    const items = [...appState.history.slice(0, 7)].reverse();
+    if (items.length === 0) {
+      return `
+        <div class="subpanel text-xs muted" style="text-align:center; padding:16px;">
+          Tes barres de calories brûlées (Muscu + Cardio) s’afficheront ici dès ta 1re séance validée.
+        </div>
+      `;
+    }
+    const maxK = Math.max(300, ...items.map(i => i.totalKcal || 0));
+    const W = 340, H = 135, padL = 14, padR = 14, padT = 22, padB = 24;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const colW = plotW / items.length;
+    const barW = Math.min(30, colW * 0.58);
+
+    return `
+      <div class="chart-box">
+        <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Calories brûlées par séance">
+          <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="#262c36" stroke-width="1"/>
+          ${items.map((it, idx) => {
+            const cx = padL + colW * idx + colW / 2;
+            const sH = plotH * ((it.strengthKcal || 0) / maxK);
+            const cH = plotH * ((it.cardioKcal || 0) / maxK);
+            const totalH = sH + cH;
+            const baseY = padT + plotH;
+            return `
+              ${sH > 0 ? `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(baseY - sH).toFixed(1)}" width="${barW.toFixed(1)}" height="${sH.toFixed(1)}" rx="4" fill="#e53935"/>` : ''}
+              ${cH > 0 ? `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(baseY - totalH).toFixed(1)}" width="${barW.toFixed(1)}" height="${cH.toFixed(1)}" rx="4" fill="#22c55e"/>` : ''}
+              <text x="${cx.toFixed(1)}" y="${(baseY - totalH - 5).toFixed(1)}" text-anchor="middle" fill="#f3f5f8" font-size="11" font-weight="800">${it.totalKcal || 0}</text>
+              <text x="${cx.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#9aa4b2" font-size="11">${escapeHtml((it.dayName || '').slice(0, 3))}</text>
+            `;
+          }).join('')}
+        </svg>
+        <div class="row-between text-xs muted" style="padding:4px 4px 0;">
+          <span><span class="muscle-dot primary"></span> Muscu</span>
+          <span><span style="display:inline-block;width:9px;height:9px;border-radius:99px;background:#22c55e;"></span> Cardio tapis</span>
+        </div>
+      </div>
+    `;
+  }
+
+  /* ============================================================
+     4. AUDIO, FRENCH VOICE & WAKE LOCK ENGINE
      ============================================================ */
   let audioCtx = null;
   let wakeLockSentinel = null;
@@ -295,7 +489,271 @@
   }
 
   /* ============================================================
-     4. 3D STUDIO ANATOMICAL PLAYER
+     5. YOUTUBE IFRAME PLAYER API + MINI MUSIC BAR + SAVED PLAYLISTS
+     ============================================================ */
+  const musicDrawerEl = document.getElementById('music-drawer');
+  const musicBtnEl = document.getElementById('btn-music-toggle');
+  const miniBarEl = document.getElementById('mini-music-bar');
+  const miniTitleEl = document.getElementById('mini-music-title');
+  const miniSubEl = document.getElementById('mini-music-sub');
+  const miniPlayBtn = document.getElementById('btn-mini-play');
+  const drawerTitleEl = document.getElementById('drawer-track-title');
+  const drawerStatusEl = document.getElementById('drawer-track-status');
+  const drawerLiveBadge = document.getElementById('drawer-live-badge');
+  const drawerPlayBtn = document.getElementById('btn-yt-play');
+  const musicEmbedWrap = document.getElementById('music-embed-wrap');
+  const playlistsListEl = document.getElementById('music-playlists-list');
+  const musicNameInput = document.getElementById('music-name-input');
+  const musicUrlInput = document.getElementById('music-url-input');
+  const musicErrorEl = document.getElementById('music-error-msg');
+
+  let ytApiLoaded = false;
+  let ytApiLoading = false;
+  let ytPlayer = null;
+  let ytReady = false;
+  let ytIsPlaying = false;
+  let activePlaylistItem = null;
+  let pendingPlayItem = null;
+
+  function getAllPlaylists() {
+    return [...(appState.playlists || []), ...DEFAULT_PLAYLISTS];
+  }
+
+  function parseYouTubeUrl(input) {
+    const raw = (input || '').trim();
+    if (!raw) return null;
+    if (/^[a-zA-Z0-9_-]{11}$/.test(raw)) return { type: 'video', videoId: raw, listId: null };
+    try {
+      const u = new URL(raw.startsWith('http') ? raw : `https://${raw}`);
+      const listId = u.searchParams.get('list');
+      const videoId = u.searchParams.get('v')
+        || (u.hostname.includes('youtu.be') ? u.pathname.slice(1).split('/')[0] : null)
+        || (u.pathname.includes('/shorts/') ? u.pathname.split('/shorts/')[1].split('/')[0] : null);
+      if (listId) return { type: 'playlist', listId, videoId: videoId || null };
+      if (videoId) return { type: 'video', videoId, listId: null };
+    } catch (e) {}
+    return null;
+  }
+
+  function ensureYouTubeApi(onReadyCb) {
+    if (ytApiLoaded && window.YT && window.YT.Player) {
+      onReadyCb();
+      return;
+    }
+    window.onYouTubeIframeAPIReady = () => {
+      ytApiLoaded = true;
+      onReadyCb();
+    };
+    if (!ytApiLoading) {
+      ytApiLoading = true;
+      const tag = document.createElement('script');
+      tag.src = 'https://www.youtube.com/iframe_api';
+      document.head.appendChild(tag);
+    }
+  }
+
+  function syncMusicTransportUI() {
+    const hasActive = Boolean(activePlaylistItem);
+    miniBarEl.classList.toggle('hidden', !hasActive);
+    document.body.classList.toggle('has-mini-bar', hasActive);
+    musicBtnEl.classList.toggle('active', !musicDrawerEl.classList.contains('hidden') || ytIsPlaying);
+
+    if (!hasActive) return;
+
+    let liveTrackTitle = activePlaylistItem.name;
+    try {
+      if (ytPlayer && typeof ytPlayer.getVideoData === 'function') {
+        const vd = ytPlayer.getVideoData();
+        if (vd && vd.title) liveTrackTitle = vd.title;
+      }
+    } catch (e) {}
+
+    miniTitleEl.textContent = liveTrackTitle;
+    miniSubEl.textContent = ytIsPlaying ? `${activePlaylistItem.name} · En lecture` : `${activePlaylistItem.name} · En pause`;
+    miniPlayBtn.textContent = ytIsPlaying ? '⏸' : '▶';
+
+    drawerTitleEl.textContent = liveTrackTitle;
+    drawerStatusEl.textContent = ytIsPlaying ? `Lecture en cours · ${activePlaylistItem.name}` : `En pause · ${activePlaylistItem.name}`;
+    drawerPlayBtn.textContent = ytIsPlaying ? '⏸ Pause' : '▶ Play';
+    drawerLiveBadge.classList.toggle('hidden', !ytIsPlaying);
+    if (ytIsPlaying) {
+      drawerLiveBadge.textContent = 'En lecture';
+      drawerLiveBadge.className = 'badge badge-success';
+    }
+  }
+
+  function loadItemIntoPlayer(item) {
+    activePlaylistItem = item;
+    musicEmbedWrap.classList.remove('hidden');
+    renderPlaylistsList();
+    syncMusicTransportUI();
+
+    ensureYouTubeApi(() => {
+      if (!ytPlayer) {
+        const playerVars = {
+          autoplay: 1,
+          playsinline: 1,
+          rel: 0,
+          modestbranding: 1
+        };
+        const cfg = {
+          height: '100%',
+          width: '100%',
+          playerVars,
+          events: {
+            onReady: (ev) => {
+              ytReady = true;
+              const target = pendingPlayItem || activePlaylistItem;
+              pendingPlayItem = null;
+              if (target) triggerYtPlayback(target);
+            },
+            onStateChange: (ev) => {
+              const YT = window.YT;
+              if (!YT) return;
+              ytIsPlaying = (ev.data === YT.PlayerState.PLAYING || ev.data === YT.PlayerState.BUFFERING);
+              syncMusicTransportUI();
+            }
+          }
+        };
+        if (item.listId) {
+          cfg.playerVars.listType = 'playlist';
+          cfg.playerVars.list = item.listId;
+          if (item.videoId) cfg.videoId = item.videoId;
+        } else {
+          cfg.videoId = item.videoId;
+        }
+        pendingPlayItem = null;
+        ytPlayer = new window.YT.Player('yt-player-host', cfg);
+      } else if (ytReady) {
+        triggerYtPlayback(item);
+      } else {
+        pendingPlayItem = item;
+      }
+    });
+  }
+
+  function triggerYtPlayback(item) {
+    if (!ytPlayer) return;
+    try {
+      if (item.listId) {
+        ytPlayer.loadPlaylist({ list: item.listId, listType: 'playlist', index: 0 });
+      } else if (item.videoId) {
+        ytPlayer.loadVideoById(item.videoId);
+      }
+      ytIsPlaying = true;
+      syncMusicTransportUI();
+    } catch (e) {}
+  }
+
+  function musicTogglePlay() {
+    if (!activePlaylistItem) {
+      loadItemIntoPlayer(getAllPlaylists()[0]);
+      return;
+    }
+    if (!ytPlayer || !ytReady) return;
+    try {
+      if (ytIsPlaying) { ytPlayer.pauseVideo(); ytIsPlaying = false; }
+      else { ytPlayer.playVideo(); ytIsPlaying = true; }
+      syncMusicTransportUI();
+    } catch (e) {}
+  }
+
+  function musicNext() {
+    if (!activePlaylistItem) { loadItemIntoPlayer(getAllPlaylists()[0]); return; }
+    if (ytPlayer && ytReady && activePlaylistItem.listId) {
+      try { ytPlayer.nextVideo(); return; } catch (e) {}
+    }
+    // Otherwise cycle through saved playlists
+    const all = getAllPlaylists();
+    const idx = all.findIndex(p => p.id === activePlaylistItem.id);
+    loadItemIntoPlayer(all[(idx + 1) % all.length]);
+  }
+
+  function musicPrev() {
+    if (!activePlaylistItem) { loadItemIntoPlayer(getAllPlaylists()[0]); return; }
+    if (ytPlayer && ytReady && activePlaylistItem.listId) {
+      try { ytPlayer.previousVideo(); return; } catch (e) {}
+    }
+    const all = getAllPlaylists();
+    const idx = all.findIndex(p => p.id === activePlaylistItem.id);
+    loadItemIntoPlayer(all[(idx - 1 + all.length) % all.length]);
+  }
+
+  function renderPlaylistsList() {
+    const all = getAllPlaylists();
+    playlistsListEl.innerHTML = all.map(item => {
+      const isAct = activePlaylistItem && activePlaylistItem.id === item.id;
+      return `
+        <div class="playlist-row ${isAct ? 'active' : ''}">
+          <button type="button" data-play-id="${item.id}" class="pl-play-btn min-w-0" style="flex:1; text-align:left; display:flex; align-items:center; gap:8px;">
+            <span style="font-size:13px;">${isAct && ytIsPlaying ? '🔊' : '▶'}</span>
+            <div class="min-w-0">
+              <div class="text-xs truncate" style="font-weight:800;">${escapeHtml(item.name)}</div>
+              <div class="text-xs muted" style="font-size:11px;">${item.listId ? 'Playlist YouTube' : 'Mix / Radio'}</div>
+            </div>
+          </button>
+          ${!item.builtIn ? `<button type="button" data-del-pl="${item.id}" class="pl-del-btn btn-ghost muted" style="padding:4px 8px;" aria-label="Supprimer">✕</button>` : ''}
+        </div>
+      `;
+    }).join('');
+
+    playlistsListEl.querySelectorAll('.pl-play-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const found = getAllPlaylists().find(p => p.id === btn.dataset.playId);
+        if (found) loadItemIntoPlayer(found);
+      });
+    });
+
+    playlistsListEl.querySelectorAll('.pl-del-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        appState.playlists = (appState.playlists || []).filter(p => p.id !== btn.dataset.delPl);
+        saveState();
+        renderPlaylistsList();
+      });
+    });
+  }
+
+  musicBtnEl.addEventListener('click', () => {
+    musicDrawerEl.classList.toggle('hidden');
+    renderPlaylistsList();
+    syncMusicTransportUI();
+  });
+  document.getElementById('btn-close-music').addEventListener('click', () => {
+    musicDrawerEl.classList.add('hidden');
+    syncMusicTransportUI();
+  });
+  document.getElementById('mini-music-expand').addEventListener('click', () => {
+    musicDrawerEl.classList.remove('hidden');
+    renderPlaylistsList();
+    syncMusicTransportUI();
+  });
+  document.getElementById('btn-mini-play').addEventListener('click', musicTogglePlay);
+  document.getElementById('btn-mini-prev').addEventListener('click', musicPrev);
+  document.getElementById('btn-mini-next').addEventListener('click', musicNext);
+  document.getElementById('btn-yt-play').addEventListener('click', musicTogglePlay);
+  document.getElementById('btn-yt-prev').addEventListener('click', musicPrev);
+  document.getElementById('btn-yt-next').addEventListener('click', musicNext);
+
+  document.getElementById('btn-save-yt').addEventListener('click', () => {
+    musicErrorEl.classList.add('hidden');
+    const url = musicUrlInput.value.trim();
+    const parsed = parseYouTubeUrl(url);
+    if (!parsed) {
+      musicErrorEl.textContent = 'Lien invalide — colle une URL de playlist publique YouTube ou YouTube Music.';
+      musicErrorEl.classList.remove('hidden');
+      return;
+    }
+    const customName = musicNameInput.value.trim() || (parsed.listId ? `Playlist Salle #${appState.playlists.length + 1}` : `Mix Perso #${appState.playlists.length + 1}`);
+    const newItem = { id: 'pl_' + Date.now(), name: customName, ...parsed, builtIn: false };
+    appState.playlists.unshift(newItem);
+    saveState();
+    musicNameInput.value = '';
+    musicUrlInput.value = '';
+    loadItemIntoPlayer(newItem);
+  });
+
+  /* ============================================================
+     6. 3D STUDIO ANATOMICAL PLAYER
      ============================================================ */
   const activePlayers = new Set();
 
@@ -403,16 +861,8 @@
           stageEl.classList.toggle('show-b', isStageB);
           labelEl.textContent = isStageB ? `2 · ${phases[1]}` : `1 · ${phases[0]}`;
         });
-        speedBtn.addEventListener('click', () => {
-          slowMo = !slowMo;
-          speedBtn.textContent = slowMo ? '0.5×' : '1×';
-          startCycle();
-        });
-        pauseBtn.addEventListener('click', () => {
-          paused = !paused;
-          pauseBtn.textContent = paused ? 'Lire' : 'Pause';
-        });
-
+        speedBtn.addEventListener('click', () => { slowMo = !slowMo; speedBtn.textContent = slowMo ? '0.5×' : '1×'; startCycle(); });
+        pauseBtn.addEventListener('click', () => { paused = !paused; pauseBtn.textContent = paused ? 'Lire' : 'Pause'; });
         startCycle();
       }
     }
@@ -422,73 +872,7 @@
   }
 
   /* ============================================================
-     5. MUSIC DRAWER (YOUTUBE EMBED + YOUTUBE MUSIC LAUNCHER)
-     ============================================================ */
-  const musicDrawerEl = document.getElementById('music-drawer');
-  const musicBtnEl = document.getElementById('btn-music-toggle');
-  const musicEmbedWrap = document.getElementById('music-embed-wrap');
-  const musicIframe = document.getElementById('music-iframe');
-  const musicUrlInput = document.getElementById('music-url-input');
-
-  function parseYouTubeEmbedUrl(input) {
-    const raw = (input || '').trim();
-    if (!raw) return null;
-    try {
-      // Direct ID
-      if (/^[a-zA-Z0-9_-]{11}$/.test(raw)) {
-        return `https://www.youtube-nocookie.com/embed/${raw}?autoplay=1&rel=0`;
-      }
-      const u = new URL(raw.startsWith('http') ? raw : `https://${raw}`);
-      const listId = u.searchParams.get('list');
-      const vidId = u.searchParams.get('v')
-        || (u.hostname.includes('youtu.be') ? u.pathname.slice(1).split('/')[0] : null)
-        || (u.pathname.includes('/shorts/') ? u.pathname.split('/shorts/')[1].split('/')[0] : null);
-      if (listId && vidId) {
-        return `https://www.youtube-nocookie.com/embed/${vidId}?list=${encodeURIComponent(listId)}&autoplay=1&rel=0`;
-      }
-      if (listId) {
-        return `https://www.youtube-nocookie.com/embed/videoseries?list=${encodeURIComponent(listId)}&autoplay=1&rel=0`;
-      }
-      if (vidId) {
-        return `https://www.youtube-nocookie.com/embed/${vidId}?autoplay=1&rel=0`;
-      }
-    } catch (e) {}
-    return null;
-  }
-
-  function loadYouTubeInDrawer(urlOrId) {
-    const embed = parseYouTubeEmbedUrl(urlOrId);
-    if (!embed) return;
-    musicIframe.src = embed;
-    musicEmbedWrap.classList.remove('hidden');
-    musicBtnEl.classList.add('active');
-  }
-
-  musicBtnEl.addEventListener('click', () => {
-    musicDrawerEl.classList.toggle('hidden');
-    musicBtnEl.classList.toggle('active', !musicDrawerEl.classList.contains('hidden') || Boolean(musicIframe.src));
-  });
-
-  document.getElementById('btn-close-music').addEventListener('click', () => {
-    musicDrawerEl.classList.add('hidden');
-    musicBtnEl.classList.toggle('active', Boolean(musicIframe.src));
-  });
-
-  document.querySelectorAll('#music-presets button').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('#music-presets button').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      loadYouTubeInDrawer(btn.dataset.ytId);
-    });
-  });
-
-  document.getElementById('btn-load-yt').addEventListener('click', () => {
-    const val = musicUrlInput.value.trim();
-    if (val) loadYouTubeInDrawer(val);
-  });
-
-  /* ============================================================
-     6. NAVIGATION & HEADER CONTROLS
+     7. NAVIGATION & HEADER CONTROLS
      ============================================================ */
   const mainEl = document.getElementById('main-content');
   const bottomNavEl = document.getElementById('bottom-nav');
@@ -497,7 +881,6 @@
 
   let currentTab = 'today';
   let currentView = 'today';
-  // Automatically select TODAY's real day of the week on startup!
   let selectedDayIndex = new Date().getDay();
   let activeWorkout = null;
   let workoutElapsedInterval = null;
@@ -524,14 +907,13 @@
 
   function setNavState(tab, showNav = true) {
     bottomNavEl.classList.toggle('hidden', !showNav);
-    document.querySelectorAll('.nav-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.tab === tab);
-    });
+    document.body.classList.toggle('in-session', !showNav);
+    document.querySelectorAll('.nav-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === tab));
   }
 
   document.querySelectorAll('.nav-btn').forEach(btn => {
     btn.addEventListener('click', () => {
-      if (currentView === 'workout' || currentView === 'cardio_active') return;
+      if (currentView === 'workout' || currentView === 'cardio_active' || currentView === 'warmup') return;
       currentTab = btn.dataset.tab;
       if (currentTab === 'today') renderTodayView();
       else if (currentTab === 'catalog') renderCatalogView();
@@ -541,7 +923,7 @@
   });
 
   /* ============================================================
-     7. VIEW 1: AUTO-DAY HOME VIEW ("AUJOURD'HUI")
+     8. VIEW 1: AUTO-DAY HOME VIEW + DAILY FAT-LOSS TRACKER
      ============================================================ */
   function renderTodayView() {
     clearPlayers();
@@ -556,15 +938,17 @@
     const workouts = WEEK_PLAN.filter(d => d.type === 'workout');
     const doneCount = workouts.filter(w => appState.completedThisWeek[w.id]).length;
     const greetingName = appState.profile.name ? `, ${appState.profile.name}` : '';
+    const daily = getTodayDailyLog();
+    const waterPct = Math.min(100, Math.round((daily.waterMl / 2500) * 100));
+    const streak = computeStreak();
 
     headerTitleEl.textContent = 'MassePro 4J';
-    headerSubtitleEl.textContent = `${isRealToday ? 'Aujourd’hui · ' : ''}${dayObj.dayName} · ${doneCount}/4 cette semaine`;
+    headerSubtitleEl.textContent = `${isRealToday ? 'Aujourd’hui · ' : ''}${dayObj.dayName} · ${doneCount}/4 sem.`;
 
     const estTreadmillKcal = Math.round(calcCardioKcalPerMin('treadmill_incline', 15, 4.0) * 15);
 
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
-        <!-- Profile Prompt if not customized yet -->
         ${!appState.profile.configured ? `
           <button id="btn-go-profile-banner" type="button" class="card card-compact row-between" style="text-align:left; border-color:rgba(229,57,53,0.45); background:rgba(229,57,53,0.1);">
             <div class="min-w-0">
@@ -575,7 +959,7 @@
           </button>
         ` : ''}
 
-        <!-- 7-Day Selector Strip (auto-highlighted on real today) -->
+        <!-- 7-Day Selector Strip -->
         <div class="day-strip">
           ${WEEK_PLAN.map(d => {
             const sel = d.dayIndex === selectedDayIndex;
@@ -590,7 +974,45 @@
           }).join('')}
         </div>
 
-        ${dayObj.type === 'workout' ? renderWorkoutDayBody(dayObj, isRealToday, estTreadmillKcal, greetingName) : renderRestDayBody(dayObj, isRealToday, estTreadmillKcal)}
+        ${dayObj.type === 'workout'
+          ? renderWorkoutDayBody(dayObj, isRealToday, estTreadmillKcal, greetingName)
+          : renderRestDayBody(dayObj, isRealToday, estTreadmillKcal)}
+
+        <!-- Daily Fat-Loss Tracker: Hydration + 3 Habits + Streak -->
+        <section class="card card-compact stack-sm">
+          <div class="row-between">
+            <div>
+              <span class="eyebrow">Objectifs perte de poids du jour</span>
+            </div>
+            <span class="badge ${streak.currentStreak > 0 ? 'badge-success' : ''}">🔥 ${streak.currentStreak} j d’affilée</span>
+          </div>
+
+          <div class="subpanel stack-sm" style="gap:6px;">
+            <div class="row-between text-xs">
+              <span style="font-weight:800;">💧 Hydratation</span>
+              <span class="tabular" style="font-weight:800;">${(daily.waterMl / 1000).toFixed(2)} L <span class="muted">/ 2,50 L</span></span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill ${waterPct >= 100 ? 'success' : ''}" style="width:${waterPct}%"></div>
+            </div>
+            <div class="row-between" style="margin-top:2px;">
+              <button id="btn-water-minus" type="button" class="btn-ghost muted" style="padding:5px 10px;">−250 ml</button>
+              <button id="btn-water-plus" type="button" class="btn-ghost" style="padding:5px 12px; background:rgba(34,197,94,0.14); border-color:rgba(34,197,94,0.4); color:#4ade80;">+250 ml 💧</button>
+            </div>
+          </div>
+
+          <div class="grid-3">
+            <button type="button" data-habit="deficit" class="habit-pill ${daily.deficit ? 'checked' : ''}">
+              ${daily.deficit ? '✓ ' : ''}Déficit kcal
+            </button>
+            <button type="button" data-habit="protein" class="habit-pill ${daily.protein ? 'checked' : ''}">
+              ${daily.protein ? '✓ ' : ''}Protéines
+            </button>
+            <button type="button" data-habit="sleep" class="habit-pill ${daily.sleep ? 'checked' : ''}">
+              ${daily.sleep ? '✓ ' : ''}Sommeil 7h+
+            </button>
+          </div>
+        </section>
       </div>
     `;
 
@@ -598,14 +1020,11 @@
     if (profBanner) profBanner.addEventListener('click', renderProfileView);
 
     document.querySelectorAll('.day-pill').forEach(btn => {
-      btn.addEventListener('click', () => {
-        selectedDayIndex = Number(btn.dataset.day);
-        renderTodayView();
-      });
+      btn.addEventListener('click', () => { selectedDayIndex = Number(btn.dataset.day); renderTodayView(); });
     });
 
     const startBtn = document.getElementById('btn-start-day-workout');
-    if (startBtn) startBtn.addEventListener('click', () => startWorkoutSession(dayObj.id));
+    if (startBtn) startBtn.addEventListener('click', () => openWarmupView(dayObj.id));
 
     const restCardioBtn = document.getElementById('btn-start-rest-cardio');
     if (restCardioBtn) restCardioBtn.addEventListener('click', () => startStandaloneCardio('treadmill_incline'));
@@ -613,10 +1032,27 @@
     document.querySelectorAll('.today-demo-btn').forEach(btn => {
       btn.addEventListener('click', () => openDemoModal(btn.dataset.exId, btn.dataset.varId));
     });
-
     document.querySelectorAll('.today-var-btn').forEach(btn => {
+      btn.addEventListener('click', () => { saveExPref(btn.dataset.exId, { variantId: btn.dataset.varId }); renderTodayView(); });
+    });
+
+    document.getElementById('btn-water-plus').addEventListener('click', () => {
+      daily.waterMl = Math.min(5000, daily.waterMl + 250);
+      markTodayActive();
+      saveState();
+      renderTodayView();
+    });
+    document.getElementById('btn-water-minus').addEventListener('click', () => {
+      daily.waterMl = Math.max(0, daily.waterMl - 250);
+      saveState();
+      renderTodayView();
+    });
+    document.querySelectorAll('.habit-pill').forEach(btn => {
       btn.addEventListener('click', () => {
-        saveExPref(btn.dataset.exId, { variantId: btn.dataset.varId });
+        const k = btn.dataset.habit;
+        daily[k] = !daily[k];
+        if (daily[k]) markTodayActive();
+        saveState();
         renderTodayView();
       });
     });
@@ -628,11 +1064,10 @@
     const estStrengthKcal = calcStrengthKcal(dayObj.durationMin * 60, dayObj.metStrength, totalSets);
 
     return `
-      <!-- Hero Workout Card for Today -->
       <section class="card stack-md">
         <div class="row-between">
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <span class="badge badge-primary">${isRealToday ? `Aujourd’hui${greetingName}` : dayObj.dayName}</span>
+            <span class="badge badge-primary">${isRealToday ? `Aujourd’hui${escapeHtml(greetingName)}` : dayObj.dayName}</span>
             <span class="badge">${dayObj.tag} · ~${dayObj.durationMin} min</span>
           </div>
           ${isDone ? '<span class="badge badge-success">Validée ✓</span>' : ''}
@@ -664,7 +1099,6 @@
         </button>
       </section>
 
-      <!-- Exercises List with 3D Thumbnails & Instant Variant Switcher -->
       <section class="stack-sm">
         <div class="row-between" style="padding:0 2px;">
           <span class="eyebrow">Programme du jour · Choisis ton matériel</span>
@@ -691,6 +1125,12 @@
                 </div>
                 <button type="button" class="today-demo-btn btn-ghost" data-ex-id="${ex.id}" data-var-id="${pref.variantId}" style="flex-shrink:0;">3D</button>
               </div>
+
+              ${pref.machineNote ? `
+                <div class="text-xs muted" style="padding:4px 8px; border-radius:8px; background:var(--bg); border:1px solid var(--border);">
+                  ⚙️ <strong style="color:var(--fg);">Réglage :</strong> ${escapeHtml(pref.machineNote)}
+                </div>
+              ` : ''}
 
               <div class="chip-row no-scrollbar">
                 ${ex.variants.map(v => `
@@ -727,7 +1167,6 @@
         </div>
       </section>
 
-      <!-- Optional Burn Cardio on Rest Day -->
       <section class="card stack-md" style="border-color:rgba(229,57,53,0.35);">
         <div class="row-between">
           <div>
@@ -751,7 +1190,128 @@
   }
 
   /* ============================================================
-     8. VIEW 2: ACTIVE GUIDED WORKOUT SESSION
+     9. SMART AUTO WARM-UP SCREEN (BEFORE 1ST HEAVY EXERCISE)
+     ============================================================ */
+  let warmupState = null;
+
+  function openWarmupView(workoutId) {
+    const plan = WEEK_PLAN.find(d => d.id === workoutId);
+    if (!plan) return;
+    ensureAudio();
+    requestWakeLock();
+
+    const firstItem = plan.exercises[0];
+    const ex = EXERCISES[firstItem.exerciseId];
+    const pref = getExPref(firstItem.exerciseId, firstItem.restSec);
+    const workStart = pref.nextSuggestedStart ?? pref.startWeight;
+    const rampSets = computeWarmupSets(ex.id, pref.variantId, workStart);
+    const isUpper = plan.id.startsWith('haut');
+
+    const mobilitySteps = isUpper
+      ? [
+          { title: 'Rotations épaules & coudes (30 s)', note: 'Cercles amples vers l’avant puis l’arrière, omoplates mobiles' },
+          { title: 'Ouvertures pectoraux & tirages légers (30 s)', note: 'Réveille les rotateurs et la cage thoracique' }
+        ]
+      : [
+          { title: 'Mobilité hanches & chevilles (30 s)', note: 'Cercles de bassin + flexions de chevilles en appui' },
+          { title: '10 squats au poids du corps (30 s)', note: 'Descente lente et contrôlée pour lubrifier les genoux' }
+        ];
+
+    warmupState = {
+      workoutId,
+      plan,
+      ex,
+      pref,
+      workStart,
+      checks: [false, false, false, false],
+      mobilitySteps,
+      rampSets
+    };
+
+    currentView = 'warmup';
+    setNavState('today', false);
+    headerTitleEl.textContent = 'Échauffement Express';
+    headerSubtitleEl.textContent = `${plan.title} · ~3 min`;
+    renderWarmupView();
+  }
+
+  function renderWarmupView() {
+    if (!warmupState) return renderTodayView();
+    const { plan, ex, pref, workStart, checks, mobilitySteps, rampSets } = warmupState;
+    const allChecked = checks.every(Boolean);
+
+    mainEl.innerHTML = `
+      <div class="view-enter stack-md">
+        <div class="row-between">
+          <button id="btn-warmup-back" type="button" class="btn-ghost muted">← Retour</button>
+          <button id="btn-warmup-skip" type="button" class="btn-ghost text-primary">Passer →</button>
+        </div>
+
+        <section class="card stack-md">
+          <div>
+            <span class="badge badge-warning">Sécurité articulaire · 3 min</span>
+            <h2 class="h2" style="margin-top:8px;">Échauffement avant ${ex.name}</h2>
+            <p class="text-xs muted" style="margin:4px 0 0;">
+              Calculé automatiquement pour ta charge de départ (<strong>${workStart} kg</strong> · ${pref.variant.label}).
+            </p>
+          </div>
+
+          <div class="stack-sm">
+            <span class="eyebrow">1. Mobilité articulaire</span>
+            ${mobilitySteps.map((m, idx) => `
+              <button type="button" data-wchk="${idx}" class="warmup-row ${checks[idx] ? 'checked' : ''}">
+                <div class="min-w-0">
+                  <div class="text-sm" style="font-weight:800;">${m.title}</div>
+                  <div class="text-xs muted">${m.note}</div>
+                </div>
+                <span class="warmup-check">${checks[idx] ? '✓' : ''}</span>
+              </button>
+            `).join('')}
+          </div>
+
+          <div class="stack-sm">
+            <span class="eyebrow">2. Séries de chauffe progressives (${pref.variant.label})</span>
+            ${rampSets.map((r, i) => {
+              const idx = i + 2;
+              const plates = pref.variant.equipmentType === 'barbell' ? computePlatesPerSide(r.weight, pref.variant.barWeight) : null;
+              return `
+                <button type="button" data-wchk="${idx}" class="warmup-row ${checks[idx] ? 'checked' : ''}">
+                  <div class="min-w-0">
+                    <div class="text-sm" style="font-weight:800;">${r.label}</div>
+                    <div class="text-xs text-primary tabular" style="font-weight:800; margin-top:2px;">
+                      ${r.weight} kg × ${r.reps} reps ${plates ? `<span class="muted">(${plates.join('+')} kg/côté)</span>` : ''}
+                    </div>
+                    <div class="text-xs muted">${r.note}</div>
+                  </div>
+                  <span class="warmup-check">${checks[idx] ? '✓' : ''}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+
+          <button id="btn-warmup-go" type="button" class="btn ${allChecked ? 'btn-success' : 'btn-primary'}">
+            ${allChecked ? '✓ Échauffé ! Attaquer la Série 1 →' : 'Commencer la Série 1 →'}
+          </button>
+        </section>
+      </div>
+    `;
+
+    document.getElementById('btn-warmup-back').addEventListener('click', () => { warmupState = null; renderTodayView(); });
+    document.getElementById('btn-warmup-skip').addEventListener('click', () => { const id = warmupState.workoutId; warmupState = null; startWorkoutSession(id); });
+    document.getElementById('btn-warmup-go').addEventListener('click', () => { const id = warmupState.workoutId; warmupState = null; startWorkoutSession(id); });
+
+    document.querySelectorAll('.warmup-row').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.wchk);
+        warmupState.checks[idx] = !warmupState.checks[idx];
+        if (warmupState.checks[idx]) soundSetDone();
+        renderWarmupView();
+      });
+    });
+  }
+
+  /* ============================================================
+     10. ACTIVE GUIDED WORKOUT SESSION (+ MACHINE SETUP NOTES!)
      ============================================================ */
   function startWorkoutSession(workoutId) {
     const plan = WEEK_PLAN.find(d => d.id === workoutId);
@@ -784,9 +1344,7 @@
     if (workoutElapsedInterval) clearInterval(workoutElapsedInterval);
     workoutElapsedInterval = setInterval(() => {
       const el = document.getElementById('workout-elapsed');
-      if (el && activeWorkout) {
-        el.textContent = formatClock(Math.floor((Date.now() - activeWorkout.startedAt) / 1000));
-      }
+      if (el && activeWorkout) el.textContent = formatClock(Math.floor((Date.now() - activeWorkout.startedAt) / 1000));
     }, 1000);
 
     renderWorkoutStep();
@@ -836,6 +1394,7 @@
     const curLog = logs[exoIndex];
     const ex = EXERCISES[curLog.exerciseId];
     const variant = getVariantObj(curLog.exerciseId, curLog.variantId);
+    const curPref = getExPref(curLog.exerciseId, curLog.restSec);
     const activeSetIdx = getActiveSetIndex(curLog);
     const curSet = curLog.sets[activeSetIdx];
     const allSetsDoneInExo = curLog.sets.every(s => s.done);
@@ -863,7 +1422,6 @@
 
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
-        <!-- Session Top Controls -->
         <div class="row-between">
           <button id="btn-quit-workout" type="button" class="btn-ghost muted">✕ Quitter</button>
           <div style="display:flex; align-items:center; gap:8px;">
@@ -874,7 +1432,6 @@
 
         <div class="progress-track"><div class="progress-fill" style="width:${progressPct}%"></div></div>
 
-        <!-- Exercise Jumper -->
         <div class="chip-row no-scrollbar">
           ${logs.map((l, idx) => {
             const done = l.sets.every(s => s.done);
@@ -886,7 +1443,7 @@
           }).join('')}
         </div>
 
-        <!-- 3D STUDIO CARD + VARIANT SWITCHER -->
+        <!-- 3D STUDIO CARD + VARIANT SWITCHER + MACHINE SETUP NOTE -->
         <section class="card card-compact stack-sm">
           <div class="row-between">
             <div class="min-w-0">
@@ -902,7 +1459,6 @@
             </button>
           </div>
 
-          <!-- Equipment Variant Switcher ("Salle pleine ?") -->
           <div class="stack-sm" style="gap:5px;">
             <div class="row-between text-xs">
               <span class="muted" style="font-weight:700;">Matériel / Variante (si machine prise)</span>
@@ -917,8 +1473,13 @@
             </div>
           </div>
 
-          <!-- 3D Anatomical Player -->
           <div id="live-demo-slot"></div>
+
+          <!-- Per-Variant Machine Setup Note (auto-saved!) -->
+          <div class="machine-note-wrap">
+            <span aria-hidden="true">⚙️</span>
+            <input id="input-machine-note" type="text" class="machine-note-input" value="${escapeHtml(curPref.machineNote)}" placeholder="Note réglage machine (ex. Siège cran 4, banc trou 3…)" />
+          </div>
 
           ${activeWorkout.showTips ? `
             <div class="subpanel stack-sm">
@@ -1078,7 +1639,10 @@
       alt: `${ex.name} (${variant.label})`
     });
 
-    // Event bindings
+    document.getElementById('input-machine-note').addEventListener('input', (e) => {
+      saveVariantData(curLog.exerciseId, curLog.variantId, { machineNote: e.target.value });
+    });
+
     document.getElementById('btn-toggle-tips').addEventListener('click', () => { activeWorkout.showTips = !activeWorkout.showTips; renderWorkoutStep(); });
     document.getElementById('btn-toggle-cfg').addEventListener('click', () => { activeWorkout.showConfig = !activeWorkout.showConfig; renderWorkoutStep(); });
     document.querySelectorAll('.var-switch-btn').forEach(btn => btn.addEventListener('click', () => switchWorkoutVariant(curLog, btn.dataset.varSwitch)));
@@ -1147,11 +1711,7 @@
     }
 
     document.querySelectorAll('.jump-exo-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        activeWorkout.exoIndex = Number(btn.dataset.jump);
-        activeWorkout.coachNotice = null;
-        renderWorkoutStep();
-      });
+      btn.addEventListener('click', () => { activeWorkout.exoIndex = Number(btn.dataset.jump); activeWorkout.coachNotice = null; renderWorkoutStep(); });
     });
 
     document.getElementById('btn-quit-workout').addEventListener('click', () => {
@@ -1202,8 +1762,6 @@
 
     const nextUndoneExoIdx = logs.findIndex((l, idx) => idx > exoIndex && l.sets.some(s => !s.done));
     const anyUndoneExoIdx = logs.findIndex(l => l.sets.some(s => !s.done));
-
-    // ALL STRENGTH SETS COMPLETED -> ASK "ENCORE UN PEU DE FORCE ?" CARDIO FINISHER!
     if (!hasNextSetSameExo && nextUndoneExoIdx === -1 && anyUndoneExoIdx === -1) {
       soundSetDone();
       openCardioFinisherGate();
@@ -1246,7 +1804,7 @@
   }
 
   /* ============================================================
-     9. REST TIMER OVERLAY ENGINE
+     11. REST TIMER OVERLAY ENGINE
      ============================================================ */
   const restOverlayEl = document.getElementById('rest-overlay');
   const restRingEl = document.getElementById('rest-ring');
@@ -1375,14 +1933,9 @@
   });
 
   /* ============================================================
-     10. CARDIO FINISHER GATE ("ENCORE UN PEU DE FORCE ?") & LIVE CARDIO
+     12. CARDIO FINISHER GATE ("ENCORE UN PEU DE FORCE ?") & LIVE CARDIO
      ============================================================ */
-  let finisherSelection = {
-    cardioId: 'treadmill_incline',
-    durationMin: 15,
-    incline: 15,
-    speedKmh: 4.0
-  };
+  let finisherSelection = { cardioId: 'treadmill_incline', durationMin: 15, incline: 15, speedKmh: 4.0 };
 
   function openCardioFinisherGate() {
     stopRestTimer();
@@ -1392,7 +1945,6 @@
     setNavState('today', false);
     headerTitleEl.textContent = 'Bonus Brûle-Graisse';
     headerSubtitleEl.textContent = 'Musculation terminée !';
-
     speakFr("Séance de musculation terminée ! Encore un peu de force pour 15 minutes de tapis incliné ?");
     renderFinisherGate();
   }
@@ -1410,27 +1962,16 @@
             <span class="badge badge-success">Muscu terminée ✓</span>
             <span class="badge badge-primary tabular">+${estBonusKcal} kcal bonus</span>
           </div>
-
           <div>
             <h2 class="h2">Encore un peu de force ? 🔥</h2>
-            <p class="text-sm muted" style="margin:6px 0 0;">
-              C’est le meilleur moment pour puiser dans les graisses : tes réserves de glycogène sont déjà entamées.
-            </p>
+            <p class="text-sm muted" style="margin:6px 0 0;">C’est le meilleur moment pour puiser dans les graisses : tes réserves de glycogène sont déjà entamées.</p>
           </div>
-
-          <!-- Machine Switcher (Tapis 15% / Elliptique / Rameur) -->
           <div class="chip-row no-scrollbar">
             ${Object.values(CARDIO_FINISHERS).map(c => `
-              <button type="button" data-cid="${c.id}" class="finisher-pick chip ${c.id === cf.id ? 'active' : ''}">
-                ${c.shortName}
-              </button>
+              <button type="button" data-cid="${c.id}" class="finisher-pick chip ${c.id === cf.id ? 'active' : ''}">${c.shortName}</button>
             `).join('')}
           </div>
-
-          <!-- Live 3D Cardio Demo -->
           <div id="finisher-demo-slot"></div>
-
-          <!-- Settings (Incline 15%, Speed 4.0 km/h, 15 min) -->
           ${cf.id === 'treadmill_incline' ? `
             <div class="grid-3">
               <div class="subpanel" style="padding:8px;">
@@ -1468,12 +2009,9 @@
               </div>
             </div>
           `}
-
           <div class="subpanel stack-sm">
             ${cf.tips.map(t => `<div class="text-xs muted" style="display:flex; gap:6px;"><span class="text-primary">•</span><span>${t}</span></div>`).join('')}
           </div>
-
-          <!-- YES / NO ACTION BUTTONS -->
           <div class="stack-sm">
             <button id="btn-finisher-yes" type="button" class="btn btn-primary">
               <span>🔥</span>
@@ -1497,10 +2035,7 @@
       alt: cf.name
     });
 
-    document.querySelectorAll('.finisher-pick').forEach(btn => {
-      btn.addEventListener('click', () => { finisherSelection.cardioId = btn.dataset.cid; renderFinisherGate(); });
-    });
-
+    document.querySelectorAll('.finisher-pick').forEach(btn => btn.addEventListener('click', () => { finisherSelection.cardioId = btn.dataset.cid; renderFinisherGate(); }));
     const incM = document.getElementById('fin-inc-m');
     if (incM) {
       incM.addEventListener('click', () => { finisherSelection.incline = Math.max(0, finisherSelection.incline - 1); renderFinisherGate(); });
@@ -1510,7 +2045,6 @@
     }
     document.getElementById('fin-dur-m').addEventListener('click', () => { finisherSelection.durationMin = Math.max(5, finisherSelection.durationMin - 5); renderFinisherGate(); });
     document.getElementById('fin-dur-p').addEventListener('click', () => { finisherSelection.durationMin = Math.min(45, finisherSelection.durationMin + 5); renderFinisherGate(); });
-
     document.getElementById('btn-finisher-yes').addEventListener('click', () => startCardioSession(false));
     document.getElementById('btn-finisher-no').addEventListener('click', () => finishAllAndShowSummary(null));
   }
@@ -1532,26 +2066,15 @@
     const kcalPerMin = calcCardioKcalPerMin(cf.id, finisherSelection.incline, finisherSelection.speedKmh);
 
     activeCardio = {
-      standalone,
-      cardio: cf,
-      incline: finisherSelection.incline,
-      speedKmh: finisherSelection.speedKmh,
-      totalSec,
-      remainingSec: totalSec,
-      elapsedSec: 0,
-      kcalPerMin,
-      paused: false,
-      halfAnnounced: false,
-      lastMinAnnounced: false,
-      intervalId: null
+      standalone, cardio: cf, incline: finisherSelection.incline, speedKmh: finisherSelection.speedKmh,
+      totalSec, remainingSec: totalSec, elapsedSec: 0, kcalPerMin,
+      paused: false, halfAnnounced: false, lastMinAnnounced: false, intervalId: null
     };
 
     currentView = 'cardio_active';
     setNavState('today', false);
     headerTitleEl.textContent = cf.name;
-    headerSubtitleEl.textContent = cf.id === 'treadmill_incline'
-      ? `Inclinaison ${activeCardio.incline}% · ${activeCardio.speedKmh.toFixed(1)} km/h`
-      : 'Cardio brûle-graisse guidé';
+    headerSubtitleEl.textContent = cf.id === 'treadmill_incline' ? `Inclinaison ${activeCardio.incline}% · ${activeCardio.speedKmh.toFixed(1)} km/h` : 'Cardio brûle-graisse guidé';
 
     speakFr(cf.id === 'treadmill_incline'
       ? `C'est parti pour ${finisherSelection.durationMin} minutes de tapis incliné à ${activeCardio.incline} pour cent, vitesse ${activeCardio.speedKmh} kilomètres heure !`
@@ -1564,8 +2087,6 @@
       if (!activeCardio || activeCardio.paused) return;
       activeCardio.elapsedSec += 1;
       activeCardio.remainingSec = Math.max(0, activeCardio.remainingSec - 1);
-
-      // Voice coaching milestones
       if (!activeCardio.halfAnnounced && activeCardio.elapsedSec >= Math.floor(activeCardio.totalSec / 2)) {
         activeCardio.halfAnnounced = true;
         speakFr("Mi-parcours ! Tu tiens super bien, ne lâche rien !");
@@ -1575,12 +2096,8 @@
         speakFr("Dernière minute ! Donne tout jusqu'au bout !");
       }
       if (activeCardio.remainingSec > 0 && activeCardio.remainingSec <= 3) soundCountdownTick();
-
       updateCardioLiveDom();
-
-      if (activeCardio.remainingSec <= 0) {
-        completeCardioSession();
-      }
+      if (activeCardio.remainingSec <= 0) completeCardioSession();
     }, 1000);
   }
 
@@ -1597,7 +2114,6 @@
           <span class="text-xs muted tabular" style="font-weight:700;">Objectif ~${estTotalKcal} kcal</span>
         </div>
 
-        <!-- Circular Cardio Timer -->
         <section class="card stack-md" style="text-align:center;">
           <div class="ring-wrap">
             <svg class="ring-svg" viewBox="0 0 200 200">
@@ -1612,18 +2128,9 @@
 
           ${cf.id === 'treadmill_incline' ? `
             <div class="grid-3">
-              <div class="subpanel" style="padding:8px;">
-                <div class="text-xs muted">Inclinaison</div>
-                <div class="tabular" style="font-size:16px; font-weight:900;">${c.incline} %</div>
-              </div>
-              <div class="subpanel" style="padding:8px;">
-                <div class="text-xs muted">Vitesse</div>
-                <div class="tabular" style="font-size:16px; font-weight:900;">${c.speedKmh.toFixed(1)} km/h</div>
-              </div>
-              <div class="subpanel" style="padding:8px;">
-                <div class="text-xs muted">Rythme</div>
-                <div class="tabular text-primary" style="font-size:15px; font-weight:900;">${c.kcalPerMin.toFixed(1)} /min</div>
-              </div>
+              <div class="subpanel" style="padding:8px;"><div class="text-xs muted">Inclinaison</div><div class="tabular" style="font-size:16px; font-weight:900;">${c.incline} %</div></div>
+              <div class="subpanel" style="padding:8px;"><div class="text-xs muted">Vitesse</div><div class="tabular" style="font-size:16px; font-weight:900;">${c.speedKmh.toFixed(1)} km/h</div></div>
+              <div class="subpanel" style="padding:8px;"><div class="text-xs muted">Rythme</div><div class="tabular text-primary" style="font-size:15px; font-weight:900;">${c.kcalPerMin.toFixed(1)} /min</div></div>
             </div>
           ` : ''}
 
@@ -1651,7 +2158,6 @@
       activeCardio.paused = !activeCardio.paused;
       e.currentTarget.textContent = activeCardio.paused ? 'Reprendre' : 'Pause';
     });
-
     document.getElementById('btn-cardio-finish').addEventListener('click', completeCardioSession);
     updateCardioLiveDom();
   }
@@ -1663,10 +2169,7 @@
     const kcalEl = document.getElementById('cardio-live-kcal');
     const ringEl = document.getElementById('cardio-ring');
     if (clockEl) clockEl.textContent = formatClock(c.remainingSec);
-    if (kcalEl) {
-      const burned = Math.round((c.elapsedSec / 60) * c.kcalPerMin);
-      kcalEl.textContent = `${burned} kcal brûlées`;
-    }
+    if (kcalEl) kcalEl.textContent = `${Math.round((c.elapsedSec / 60) * c.kcalPerMin)} kcal brûlées`;
     if (ringEl) {
       const ratio = c.totalSec > 0 ? c.remainingSec / c.totalSec : 0;
       ringEl.style.strokeDashoffset = (RING_CIRCUMFERENCE * (1 - Math.max(0, Math.min(1, ratio)))).toFixed(2);
@@ -1677,24 +2180,18 @@
     if (!activeCardio) return;
     clearInterval(activeCardio.intervalId);
     const c = activeCardio;
-    // Count at least 1 minute if completed manually early, or exact elapsed
     const minsDone = Math.max(1, c.elapsedSec / 60);
     const cardioKcal = Math.round(minsDone * c.kcalPerMin);
     const label = c.cardio.id === 'treadmill_incline'
       ? `Tapis ${c.incline}% · ${c.speedKmh.toFixed(1)} km/h (${Math.round(minsDone)} min)`
       : `${c.cardio.name} (${Math.round(minsDone)} min)`;
-    const cardioResult = {
-      label,
-      durationSec: Math.max(60, c.elapsedSec),
-      kcal: cardioKcal,
-      standalone: c.standalone
-    };
+    const res = { label, durationSec: Math.max(60, c.elapsedSec), kcal: cardioKcal, standalone: c.standalone };
     activeCardio = null;
-    finishAllAndShowSummary(cardioResult);
+    finishAllAndShowSummary(res);
   }
 
   /* ============================================================
-     11. VIEW 4: CELEBRATION SUMMARY ("BRAVO ! 🔥" + TOTAL CALORIES)
+     13. CELEBRATION SUMMARY ("BRAVO ! 🔥") + 1RM HISTORY RECORDING
      ============================================================ */
   function finishAllAndShowSummary(cardioResult) {
     stopRestTimer();
@@ -1703,6 +2200,7 @@
     if (workoutElapsedInterval) clearInterval(workoutElapsedInterval);
 
     const session = activeWorkout;
+    const shortDate = new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
     let strengthDurationSec = 0;
     let setsDone = 0;
     let volumeKg = 0;
@@ -1732,6 +2230,12 @@
           }
         });
 
+        if (sessionBest1RM > 0) {
+          appState.oneRmHistory[l.exerciseId] = appState.oneRmHistory[l.exerciseId] || [];
+          appState.oneRmHistory[l.exerciseId].push({ date: shortDate, oneRm: sessionBest1RM, variant: variant.label });
+          if (appState.oneRmHistory[l.exerciseId].length > 30) appState.oneRmHistory[l.exerciseId].shift();
+        }
+
         if (sessionBest1RM > pref.best1RM && sessionBest1RM > 0) {
           prs.push({ name: `${ex.name} (${variant.label})`, value: sessionBest1RM, prev: pref.best1RM });
         }
@@ -1756,6 +2260,7 @@
     const totalKcal = strengthKcal + cardioKcal;
     const totalDurationSec = strengthDurationSec + (cardioResult ? cardioResult.durationSec : 0);
 
+    markTodayActive();
     appState.history.unshift({
       id: 'h_' + Date.now(),
       title: session ? session.plan.title : 'Cardio Brûle-Graisse',
@@ -1770,7 +2275,7 @@
       cardioLabel: cardioResult ? cardioResult.label : null,
       prsCount: prs.length
     });
-    if (appState.history.length > 50) appState.history.pop();
+    if (appState.history.length > 60) appState.history.pop();
     saveState();
 
     soundCelebration(Boolean(cardioResult));
@@ -1780,13 +2285,12 @@
     headerSubtitleEl.textContent = `${totalKcal} kcal consommées`;
     setNavState('today', true);
 
-    const userName = appState.profile.name ? ` ${appState.profile.name}` : '';
+    const userName = appState.profile.name ? ` ${escapeHtml(appState.profile.name)}` : '';
     const confettiColors = ['#e53935', '#22c55e', '#f59e0b', '#38bdf8', '#ffffff'];
     const confettiHtml = Array.from({ length: 18 }).map((_, i) => {
       const left = 5 + (i * 5.2) % 90;
       const delay = ((i % 6) * 0.14).toFixed(2);
-      const color = confettiColors[i % confettiColors.length];
-      return `<span class="confetti-piece" style="left:${left}%; animation-delay:${delay}s; background:${color};"></span>`;
+      return `<span class="confetti-piece" style="left:${left}%; animation-delay:${delay}s; background:${confettiColors[i % confettiColors.length]};"></span>`;
     }).join('');
 
     mainEl.innerHTML = `
@@ -1800,14 +2304,13 @@
             <h2 class="h2">${cardioResult ? `ÉNORME BRAVO${userName.toUpperCase()} ! 🔥` : `Bravo${userName}, séance validée !`}</h2>
             <p class="text-xs muted" style="margin:6px 0 0;">
               ${cardioResult && session
-                ? 'Tu as tout donné sur la muscu ET le finisher cardio. C’est exactement comme ça qu’on transforme son physique !'
+                ? 'Muscu + finisher cardio bouclés ! Ta courbe de force et tes calories ont été mises à jour.'
                 : cardioResult
                 ? 'Session cardio brûle-graisse validée avec brio !'
                 : 'Séance cochée dans ton planning et prochaines charges recalculées automatiquement.'}
             </p>
           </div>
 
-          <!-- Highlighted Calories Burned Banner -->
           <div class="subpanel" style="border-color:rgba(229,57,53,0.4); background:rgba(229,57,53,0.08);">
             <div class="eyebrow text-primary">Calories consommées (${appState.profile.weightKg} kg)</div>
             <div class="tabular" style="font-size:34px; font-weight:900; margin-top:4px; line-height:1.1;">
@@ -1822,18 +2325,9 @@
           </div>
 
           <div class="grid-3">
-            <div class="subpanel" style="padding:10px 6px;">
-              <div class="text-xs muted">Durée</div>
-              <div class="tabular" style="font-weight:900; font-size:15px;">${formatClock(totalDurationSec)}</div>
-            </div>
-            <div class="subpanel" style="padding:10px 6px;">
-              <div class="text-xs muted">Séries</div>
-              <div class="tabular" style="font-weight:900; font-size:15px;">${setsDone}</div>
-            </div>
-            <div class="subpanel" style="padding:10px 6px;">
-              <div class="text-xs muted">Volume</div>
-              <div class="tabular" style="font-weight:900; font-size:15px;">${volumeKg.toLocaleString('fr-FR')} kg</div>
-            </div>
+            <div class="subpanel" style="padding:10px 6px;"><div class="text-xs muted">Durée</div><div class="tabular" style="font-weight:900; font-size:15px;">${formatClock(totalDurationSec)}</div></div>
+            <div class="subpanel" style="padding:10px 6px;"><div class="text-xs muted">Séries</div><div class="tabular" style="font-weight:900; font-size:15px;">${setsDone}</div></div>
+            <div class="subpanel" style="padding:10px 6px;"><div class="text-xs muted">Volume</div><div class="tabular" style="font-weight:900; font-size:15px;">${volumeKg.toLocaleString('fr-FR')} kg</div></div>
           </div>
         </section>
 
@@ -1854,13 +2348,8 @@
             <span class="eyebrow">Prochaine séance conseillée (surcharge auto)</span>
             ${nextForecasts.map(f => `
               <div class="row-between text-xs" style="padding:7px 0; border-bottom:1px solid var(--border);">
-                <div class="min-w-0">
-                  <div class="truncate" style="font-weight:700;">${f.name}</div>
-                  <div class="muted">Aujourd’hui : ${f.todayStart} kg</div>
-                </div>
-                <div class="tabular" style="font-weight:900; flex-shrink:0; color:${f.bumped ? 'var(--success)' : 'var(--fg)'};">
-                  ${f.nextStart} kg ${f.bumped ? '↑' : '='}
-                </div>
+                <div class="min-w-0"><div class="truncate" style="font-weight:700;">${f.name}</div><div class="muted">Aujourd’hui : ${f.todayStart} kg</div></div>
+                <div class="tabular" style="font-weight:900; flex-shrink:0; color:${f.bumped ? 'var(--success)' : 'var(--fg)'};">${f.nextStart} kg ${f.bumped ? '↑' : '='}</div>
               </div>
             `).join('')}
           </section>
@@ -1874,7 +2363,7 @@
   }
 
   /* ============================================================
-     12. VIEW 5: 3D STUDIO CATALOG (ALL 16 EXOS + 3 CARDIO)
+     14. CATALOG VIEW (43 3D DEMOS)
      ============================================================ */
   let catalogFilter = 'Tous';
 
@@ -1931,9 +2420,7 @@
                 <div class="min-w-0" style="flex:1;">
                   <div class="text-sm truncate" style="font-weight:800;">${c.name}</div>
                   <div class="text-xs muted truncate">${c.machine}</div>
-                  <div class="text-xs text-primary" style="font-weight:700; margin-top:4px;">
-                    ~${Math.round(calcCardioKcalPerMin(c.id, 15, 4.0) * 15)} kcal / 15 min
-                  </div>
+                  <div class="text-xs text-primary" style="font-weight:700; margin-top:4px;">~${Math.round(calcCardioKcalPerMin(c.id, 15, 4.0) * 15)} kcal / 15 min</div>
                 </div>
               </button>
             `).join('')}
@@ -1942,28 +2429,23 @@
       </div>
     `;
 
-    document.querySelectorAll('.cat-filter-btn').forEach(btn => {
-      btn.addEventListener('click', () => { catalogFilter = btn.dataset.filter; renderCatalogView(); });
-    });
-    document.querySelectorAll('.cat-exo-btn').forEach(btn => {
-      btn.addEventListener('click', () => openDemoModal(btn.dataset.exId, btn.dataset.varId));
-    });
-    document.querySelectorAll('.cat-cardio-btn').forEach(btn => {
-      btn.addEventListener('click', () => openCardioDemoModal(btn.dataset.cardioDemo));
-    });
+    document.querySelectorAll('.cat-filter-btn').forEach(btn => btn.addEventListener('click', () => { catalogFilter = btn.dataset.filter; renderCatalogView(); }));
+    document.querySelectorAll('.cat-exo-btn').forEach(btn => btn.addEventListener('click', () => openDemoModal(btn.dataset.exId, btn.dataset.varId)));
+    document.querySelectorAll('.cat-cardio-btn').forEach(btn => btn.addEventListener('click', () => openCardioDemoModal(btn.dataset.cardioDemo)));
   }
 
   /* ============================================================
-     13. VIEW 6: PERFORMANCE, 1RM, CALORIES & SIMULATOR
+     15. STATS VIEW: SVG CHARTS (CALORIES + 1RM) + SIMULATOR
      ============================================================ */
   let simExId = 'bench_press';
+  let chartExId = 'bench_press';
 
   function renderStatsView() {
     clearPlayers();
     currentView = 'stats';
     currentTab = 'stats';
     headerTitleEl.textContent = 'Performances & 1RM';
-    headerSubtitleEl.textContent = 'Calories, historique & simulateur pyramidal';
+    headerSubtitleEl.textContent = 'Graphiques, calories & simulateur';
     setNavState('stats', true);
 
     const doneThisWeek = Object.keys(appState.completedThisWeek).length;
@@ -1976,27 +2458,37 @@
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
         <section class="grid-3">
-          <div class="card card-compact">
-            <div class="text-xs muted">Semaine</div>
-            <div class="tabular" style="font-size:20px; font-weight:900; margin-top:3px;">${doneThisWeek}/4</div>
+          <div class="card card-compact"><div class="text-xs muted">Semaine</div><div class="tabular" style="font-size:20px; font-weight:900; margin-top:3px;">${doneThisWeek}/4</div></div>
+          <div class="card card-compact"><div class="text-xs muted">Séances</div><div class="tabular" style="font-size:20px; font-weight:900; margin-top:3px;">${appState.history.length}</div></div>
+          <div class="card card-compact"><div class="text-xs muted">Brûlées</div><div class="tabular text-primary" style="font-size:18px; font-weight:900; margin-top:3px;">${totalKcalAll} kcal</div></div>
+        </section>
+
+        <!-- Calories Bar Chart -->
+        <section class="card stack-sm">
+          <div class="row-between">
+            <h2 class="h3">Calories brûlées par séance</h2>
+            <span class="text-xs muted">7 dernières</span>
           </div>
-          <div class="card card-compact">
-            <div class="text-xs muted">Séances</div>
-            <div class="tabular" style="font-size:20px; font-weight:900; margin-top:3px;">${appState.history.length}</div>
+          ${renderCaloriesBarChartSvg()}
+        </section>
+
+        <!-- 1RM Progression Chart -->
+        <section class="card stack-sm">
+          <div class="row-between">
+            <h2 class="h3">Évolution de la force (1RM)</h2>
+            <select id="chart-ex-select" class="form-select" style="width:auto; padding:5px 8px; font-size:12px;">
+              ${Object.values(EXERCISES).map(e => `<option value="${e.id}" ${e.id === chartExId ? 'selected' : ''}>${e.name}</option>`).join('')}
+            </select>
           </div>
-          <div class="card card-compact">
-            <div class="text-xs muted">Brûlées</div>
-            <div class="tabular text-primary" style="font-size:18px; font-weight:900; margin-top:3px;">${totalKcalAll} kcal</div>
-          </div>
+          ${renderOneRmChartSvg(chartExId)}
         </section>
 
         <!-- Interactive Pyramid Simulator -->
         <section class="card stack-sm">
           <div>
             <h2 class="h3">Simulateur pyramidal & disques</h2>
-            <p class="text-xs muted" style="margin:3px 0 0;">Entre ton poids de départ pour prévisualiser ta montée automatique.</p>
+            <p class="text-xs muted" style="margin:3px 0 0;">Entre ton poids de départ pour voir ta montée automatique.</p>
           </div>
-
           <div class="grid-2">
             <select id="sim-ex-select" class="form-select" style="font-size:12px;">
               ${Object.values(EXERCISES).map(e => `<option value="${e.id}" ${e.id === simExId ? 'selected' : ''}>${e.name}</option>`).join('')}
@@ -2005,7 +2497,6 @@
               ${simEx.variants.map(v => `<option value="${v.id}" ${v.id === simPref.variantId ? 'selected' : ''}>${v.label}</option>`).join('')}
             </select>
           </div>
-
           <div class="grid-2">
             <select id="sim-mode-select" class="form-select" style="font-size:12px;">
               ${Object.entries(SCHEME_LABELS).map(([k, v]) => `<option value="${k}" ${k === simPref.mode ? 'selected' : ''}>${v.short}</option>`).join('')}
@@ -2016,7 +2507,6 @@
               <button id="sim-w-plus" type="button" class="stepper-btn">+</button>
             </div>
           </div>
-
           <div class="stack-sm" style="gap:6px;">
             ${simSets.map((s, idx) => {
               const plates = simVar.equipmentType === 'barbell' ? computePlatesPerSide(s.weight, simVar.barWeight) : null;
@@ -2040,9 +2530,8 @@
             <h2 class="h3">Historique des séances</h2>
             ${doneThisWeek > 0 ? `<button id="btn-reset-week" type="button" class="text-xs text-primary" style="font-weight:800;">Nouvelle semaine</button>` : ''}
           </div>
-
           ${appState.history.length === 0 ? `
-            <div class="subpanel" style="text-align:center; padding:18px;">
+            <div class="subpanel" style="text-align:center; padding:16px;">
               <div class="text-sm" style="font-weight:700;">Aucune séance enregistrée</div>
               <div class="text-xs muted" style="margin-top:4px;">Tes séances, records et calories brûlées apparaîtront ici.</div>
             </div>
@@ -2067,6 +2556,7 @@
       </div>
     `;
 
+    document.getElementById('chart-ex-select').addEventListener('change', (e) => { chartExId = e.target.value; renderStatsView(); });
     document.getElementById('sim-ex-select').addEventListener('change', (e) => { simExId = e.target.value; renderStatsView(); });
     document.getElementById('sim-var-select').addEventListener('change', (e) => { saveExPref(simExId, { variantId: e.target.value }); renderStatsView(); });
     document.getElementById('sim-mode-select').addEventListener('change', (e) => { saveExPref(simExId, { mode: e.target.value }); renderStatsView(); });
@@ -2083,14 +2573,14 @@
   }
 
   /* ============================================================
-     14. VIEW 7: MORPHO PROFILE & WEIGHT LOSS TRACKER
+     16. PROFILE VIEW (+ WEIGHT LOSS CURVE + JSON BACKUP / RESTORE)
      ============================================================ */
   function renderProfileView() {
     clearPlayers();
     currentView = 'profile';
     currentTab = 'profile';
-    headerTitleEl.textContent = 'Mon Profil & Calories';
-    headerSubtitleEl.textContent = 'Calcul métabolique personnalisé';
+    headerTitleEl.textContent = 'Mon Profil & Poids';
+    headerSubtitleEl.textContent = 'Courbe perte de poids & sauvegarde';
     setNavState('profile', true);
 
     const p = appState.profile;
@@ -2100,40 +2590,49 @@
 
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
-        <!-- Live Metabolic Summary -->
+        <!-- Metabolic Summary -->
         <section class="card stack-sm">
           <div class="row-between">
             <span class="eyebrow">Tes repères perte de poids</span>
             <span class="badge badge-primary tabular">IMC ${m.bmi}</span>
           </div>
           <div class="grid-3">
-            <div class="subpanel" style="padding:9px 8px;">
-              <div class="text-xs muted">Cible / jour</div>
-              <div class="tabular text-primary" style="font-size:15px; font-weight:900; margin-top:2px;">${m.cutTarget} kcal</div>
-            </div>
-            <div class="subpanel" style="padding:9px 8px;">
-              <div class="text-xs muted">Protéines</div>
-              <div class="tabular" style="font-size:15px; font-weight:900; margin-top:2px;">${m.proteinG} g/j</div>
-            </div>
-            <div class="subpanel" style="padding:9px 8px;">
-              <div class="text-xs muted">Tapis 15%</div>
-              <div class="tabular text-success" style="font-size:15px; font-weight:900; margin-top:2px;">${estTreadmill15} kcal</div>
-            </div>
+            <div class="subpanel" style="padding:9px 8px;"><div class="text-xs muted">Cible / jour</div><div class="tabular text-primary" style="font-size:15px; font-weight:900; margin-top:2px;">${m.cutTarget} kcal</div></div>
+            <div class="subpanel" style="padding:9px 8px;"><div class="text-xs muted">Protéines</div><div class="tabular" style="font-size:15px; font-weight:900; margin-top:2px;">${m.proteinG} g/j</div></div>
+            <div class="subpanel" style="padding:9px 8px;"><div class="text-xs muted">Tapis 15%</div><div class="tabular text-success" style="font-size:15px; font-weight:900; margin-top:2px;">${estTreadmill15} kcal</div></div>
           </div>
           <div class="text-xs muted">
-            Métabolisme de base : <strong style="color:var(--fg);">${m.bmr} kcal</strong> · Maintien actif (4j/sem) : <strong style="color:var(--fg);">${m.tdee} kcal</strong>
+            Métabolisme de base : <strong style="color:var(--fg);">${m.bmr} kcal</strong> · Maintien actif : <strong style="color:var(--fg);">${m.tdee} kcal</strong>
             ${diffKg > 0 ? ` · Objectif : <strong class="text-success">−${diffKg} kg</strong>` : ''}
           </div>
+        </section>
+
+        <!-- Weight Loss Curve SVG -->
+        <section class="card stack-sm">
+          <div class="row-between">
+            <h2 class="h3">Courbe de perte de poids</h2>
+            <button id="btn-log-weight" type="button" class="badge badge-primary">+ Pesée ${p.weightKg} kg</button>
+          </div>
+          ${renderWeightChartSvg()}
+          ${p.weighIns.length > 0 ? `
+            <div class="stack-sm" style="gap:5px;">
+              ${p.weighIns.slice(0, 5).map(w => `
+                <div class="set-row" style="padding:6px 10px;">
+                  <span>${w.date}</span>
+                  <strong class="tabular" style="color:var(--fg);">${w.kg} kg</strong>
+                </div>
+              `).join('')}
+            </div>
+          ` : `<div class="text-xs muted" style="text-align:center;">Clique sur « + Pesée » chaque semaine pour tracer ta progression vers ${p.targetWeightKg} kg.</div>`}
         </section>
 
         <!-- Profile Form -->
         <section class="card stack-md">
           <h2 class="h3">Tes mensurations</h2>
-
           <div class="grid-2">
             <div>
               <label class="text-xs muted" for="prof-name" style="display:block; margin-bottom:5px;">Prénom</label>
-              <input id="prof-name" type="text" class="form-input" value="${p.name || ''}" placeholder="Optionnel" />
+              <input id="prof-name" type="text" class="form-input" value="${escapeHtml(p.name || '')}" placeholder="Optionnel" />
             </div>
             <div>
               <label class="text-xs muted" for="prof-sex" style="display:block; margin-bottom:5px;">Sexe</label>
@@ -2143,7 +2642,6 @@
               </select>
             </div>
           </div>
-
           <div class="grid-2">
             <div>
               <label class="text-xs muted" for="prof-weight" style="display:block; margin-bottom:5px;">Poids actuel (kg)</label>
@@ -2154,7 +2652,6 @@
               <input id="prof-target" type="number" step="0.5" min="35" max="250" class="form-input tabular" value="${p.targetWeightKg}" />
             </div>
           </div>
-
           <div class="grid-2">
             <div>
               <label class="text-xs muted" for="prof-height" style="display:block; margin-bottom:5px;">Taille (cm)</label>
@@ -2165,42 +2662,26 @@
               <input id="prof-age" type="number" min="14" max="90" class="form-input tabular" value="${p.age}" />
             </div>
           </div>
-
-          <button id="btn-save-profile" type="button" class="btn btn-primary">
-            Enregistrer mon profil et recalculer les calories
-          </button>
-          <div id="profile-saved-msg" class="coach-banner badge-success hidden" style="text-align:center;">
-            Profil enregistré ✓ — tes calories sont à jour !
-          </div>
+          <button id="btn-save-profile" type="button" class="btn btn-primary">Enregistrer mon profil</button>
+          <div id="profile-saved-msg" class="coach-banner badge-success hidden" style="text-align:center;">Profil enregistré ✓</div>
         </section>
 
-        <!-- Weight Log -->
-        <section class="card stack-sm">
-          <div class="row-between">
-            <h2 class="h3">Suivi du poids</h2>
-            <button id="btn-log-weight" type="button" class="badge badge-primary">+ Noter ${p.weightKg} kg</button>
+        <!-- Data Backup / Restore (Switch Phone Safely) -->
+        <section class="card card-compact stack-sm">
+          <h2 class="h3">Sauvegarde & transfert de téléphone</h2>
+          <p class="text-xs muted" style="margin:0;">Exporte tes charges, réglages machines, playlists et historique en un fichier pour les restaurer ailleurs.</p>
+          <div class="grid-2">
+            <button id="btn-export-json" type="button" class="btn btn-secondary" style="padding:10px; font-size:12px;">⬇ Exporter (.json)</button>
+            <label for="input-import-json" class="btn btn-secondary" style="padding:10px; font-size:12px; cursor:pointer;">⬆ Importer</label>
+            <input id="input-import-json" type="file" accept="application/json" class="hidden" />
           </div>
-          ${(!p.weighIns || p.weighIns.length === 0) ? `
-            <div class="subpanel text-xs muted" style="text-align:center;">
-              Enregistre ta pesée 1 fois par semaine pour suivre ta perte de poids.
-            </div>
-          ` : `
-            <div class="stack-sm" style="gap:6px;">
-              ${p.weighIns.slice(0, 8).map(w => `
-                <div class="set-row">
-                  <span>${w.date}</span>
-                  <strong class="tabular" style="color:var(--fg);">${w.kg} kg</strong>
-                </div>
-              `).join('')}
-            </div>
-          `}
+          <div id="backup-msg" class="coach-banner badge-success hidden" style="text-align:center;"></div>
         </section>
 
-        <!-- Install on Phone Help Card -->
         <section class="card card-compact stack-sm">
           <h2 class="h3">Installer sur ton écran d’accueil 📱</h2>
           <div class="text-xs muted">
-            <strong>iPhone (Safari) :</strong> touche <strong>Partager</strong> en bas → <strong>Sur l’écran d’accueil</strong>.<br/>
+            <strong>iPhone (Safari) :</strong> touche <strong>Partager</strong> → <strong>Sur l’écran d’accueil</strong>.<br/>
             <strong>Android (Chrome) :</strong> touche le menu <strong>⋮</strong> → <strong>Installer l’application</strong>.
           </div>
         </section>
@@ -2225,18 +2706,56 @@
       const w = Math.max(35, Number(document.getElementById('prof-weight').value) || appState.profile.weightKg);
       appState.profile.weightKg = w;
       appState.profile.configured = true;
-      appState.profile.weighIns = appState.profile.weighIns || [];
       appState.profile.weighIns.unshift({
-        date: new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }),
+        date: new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }),
         kg: w
       });
+      if (appState.profile.weighIns.length > 30) appState.profile.weighIns.pop();
+      markTodayActive();
       saveState();
       renderProfileView();
+    });
+
+    document.getElementById('btn-export-json').addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(appState, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `massepro-4j-sauvegarde-${todayIsoKey()}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const bm = document.getElementById('backup-msg');
+      bm.textContent = 'Sauvegarde téléchargée ✓';
+      bm.classList.remove('hidden');
+    });
+
+    document.getElementById('input-import-json').addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(reader.result);
+          if (!parsed || typeof parsed !== 'object' || !parsed.profile) throw new Error('invalid');
+          Object.assign(appState, parsed);
+          saveState();
+          renderProfileView();
+          const bm = document.getElementById('backup-msg');
+          bm.textContent = 'Sauvegarde restaurée avec succès ✓';
+          bm.classList.remove('hidden');
+        } catch (err) {
+          const bm = document.getElementById('backup-msg');
+          bm.textContent = 'Fichier de sauvegarde invalide.';
+          bm.className = 'coach-banner badge-warning';
+          bm.classList.remove('hidden');
+        }
+      };
+      reader.readAsText(file);
     });
   }
 
   /* ============================================================
-     15. MODALS (3D DEMO WITH VARIANT SWITCHING)
+     17. MODALS (3D DEMO + MACHINE NOTE + VARIANT SWITCH)
      ============================================================ */
   const demoModalEl = document.getElementById('demo-modal');
   const modalExoNameEl = document.getElementById('modal-exo-name');
@@ -2248,18 +2767,21 @@
     if (!ex) return;
     const pref = getExPref(exId);
     const activeVar = getVariantObj(exId, variantId || pref.variantId);
+    const vData = appState.variantData[`${exId}::${activeVar.id}`] || {};
 
     modalExoNameEl.textContent = ex.name;
     modalExoMachineEl.textContent = activeVar.machine;
     modalExoBodyEl.innerHTML = `
       <div class="chip-row no-scrollbar">
         ${ex.variants.map(v => `
-          <button type="button" data-mvar="${v.id}" class="modal-var-btn chip ${v.id === activeVar.id ? 'active' : ''}">
-            ${v.label}
-          </button>
+          <button type="button" data-mvar="${v.id}" class="modal-var-btn chip ${v.id === activeVar.id ? 'active' : ''}">${v.label}</button>
         `).join('')}
       </div>
       <div id="modal-demo-slot"></div>
+      <div class="machine-note-wrap">
+        <span aria-hidden="true">⚙️</span>
+        <input id="modal-machine-note" type="text" class="machine-note-input" value="${escapeHtml(vData.machineNote || '')}" placeholder="Note réglage machine (siège, cran, poignée…)" />
+      </div>
       <div class="subpanel stack-sm">
         <div class="eyebrow">Repères techniques · ${activeVar.label}</div>
         ${activeVar.tips.map(t => `<div class="text-xs" style="display:flex; gap:6px;"><span class="text-primary">•</span><span>${t}</span></div>`).join('')}
@@ -2277,11 +2799,12 @@
       alt: `${ex.name} (${activeVar.label})`
     });
 
+    document.getElementById('modal-machine-note').addEventListener('input', (e) => {
+      saveVariantData(exId, activeVar.id, { machineNote: e.target.value });
+    });
+
     modalExoBodyEl.querySelectorAll('.modal-var-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        saveExPref(exId, { variantId: btn.dataset.mvar });
-        openDemoModal(exId, btn.dataset.mvar);
-      });
+      btn.addEventListener('click', () => { saveExPref(exId, { variantId: btn.dataset.mvar }); openDemoModal(exId, btn.dataset.mvar); });
     });
   }
 
@@ -2296,26 +2819,15 @@
         <div class="eyebrow">Conseils brûle-graisse</div>
         ${c.tips.map(t => `<div class="text-xs" style="display:flex; gap:6px;"><span class="text-primary">•</span><span>${t}</span></div>`).join('')}
       </div>
-      <button id="btn-modal-start-cardio" type="button" class="btn btn-primary">
-        Lancer 15 min de ${c.shortName} maintenant
-      </button>
+      <button id="btn-modal-start-cardio" type="button" class="btn btn-primary">Lancer 15 min de ${c.shortName} maintenant</button>
     `;
     demoModalEl.classList.remove('hidden');
 
     mountStudioDemo(document.getElementById('modal-demo-slot'), {
-      img: c.img,
-      machine: c.machine,
-      primaryMuscles: c.primaryMuscles,
-      secondaryMuscles: c.secondaryMuscles,
-      phases: c.phases,
-      tempo: null,
-      alt: c.name
+      img: c.img, machine: c.machine, primaryMuscles: c.primaryMuscles, secondaryMuscles: c.secondaryMuscles, phases: c.phases, tempo: null, alt: c.name
     });
 
-    document.getElementById('btn-modal-start-cardio').addEventListener('click', () => {
-      closeDemoModal();
-      startStandaloneCardio(c.id);
-    });
+    document.getElementById('btn-modal-start-cardio').addEventListener('click', () => { closeDemoModal(); startStandaloneCardio(c.id); });
   }
 
   function closeDemoModal() {
@@ -2329,7 +2841,7 @@
   demoModalEl.addEventListener('click', (e) => { if (e.target === demoModalEl) closeDemoModal(); });
 
   /* ============================================================
-     16. SERVICE WORKER REGISTRATION & INITIALIZATION
+     18. SERVICE WORKER & INIT
      ============================================================ */
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
@@ -2338,5 +2850,6 @@
   }
 
   updateAudioButtons();
+  renderPlaylistsList();
   renderTodayView();
 })();
