@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>MassePro 4J — Coach Musculation & Cardio Pro</title>
+  <meta name="description" content="Application mobile PWA de musculation 4 jours (Split Haut/Bas) avec démos 3D anatomiques, variantes matériel, calculateur pyramidal, cardio tapis incliné 15% et calcul précis des calories." />
+  <meta name="theme-color" content="#0b0d10" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="MassePro 4J" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" href="assets/icons/icon-192.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Sticky Header -->
+    <header class="app-header">
+      <div class="brand-group">
+        <img src="assets/icons/icon-192.png" alt="MassePro 4J" class="brand-logo" />
+        <div class="min-w-0">
+          <h1 id="header-title" class="brand-title truncate">MassePro 4J</h1>
+          <p id="header-subtitle" class="brand-sub truncate">Coach Studio 3D · 4 Jours</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="btn-music-toggle" type="button" class="icon-pill" title="Ouvrir le lecteur musique ou YouTube Music">
+          <span aria-hidden="true">🎵</span>
+          <span>Musique</span>
+        </button>
+        <button id="btn-voice-toggle" type="button" class="icon-pill" title="Activer ou couper la voix du coach">
+          <span id="voice-icon" aria-hidden="true">🗣️</span>
+        </button>
+        <button id="btn-sound-toggle" type="button" class="icon-pill" title="Activer ou couper les bips">
+          <span id="sound-icon" aria-hidden="true">🔊</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Dynamic View Container -->
+    <main id="main-content" class="main-content"></main>
+
+    <!-- Bottom Navigation -->
+    <nav id="bottom-nav" class="bottom-nav" aria-label="Navigation principale">
+      <div class="bottom-nav-inner">
+        <button data-tab="today" type="button" class="nav-btn active">
+          <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+          <span>Aujourd’hui</span>
+        </button>
+        <button data-tab="catalog" type="button" class="nav-btn">
+          <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6.5 6.5h11M6.5 17.5h11M3 10v4M21 10v4M6 8v8M18 8v8M6 12h12"/></svg>
+          <span>Démos 3D</span>
+        </button>
+        <button data-tab="stats" type="button" class="nav-btn">
+          <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/></svg>
+          <span>Perf & 1RM</span>
+        </button>
+        <button data-tab="profile" type="button" class="nav-btn">
+          <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.6-3.8 5-5.5 8-5.5s6.4 1.7 8 5.5"/></svg>
+          <span>Profil</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- FLOATING MUSIC DRAWER (persists during active workouts without resetting!) -->
+  <aside id="music-drawer" class="music-drawer hidden" aria-label="Lecteur Musique">
+    <div class="modal-header">
+      <div class="min-w-0">
+        <div class="h3 truncate">Musique d’entraînement</div>
+        <div class="text-xs muted truncate">YouTube intégré ou appli YouTube Music</div>
+      </div>
+      <button id="btn-close-music" type="button" class="btn-ghost" aria-label="Réduire">✕</button>
+    </div>
+    <div class="modal-body" style="padding:12px 14px; gap:10px;">
+      <!-- Direct Launch YouTube Music App -->
+      <a href="https://music.youtube.com" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="padding:11px 14px; text-decoration:none; font-size:13px;">
+        <span>▶</span>
+        <span>Ouvrir mon appli YouTube Music</span>
+      </a>
+
+      <!-- Built-in YouTube Playlist / Video Player -->
+      <div class="subpanel stack-sm">
+        <div class="row-between">
+          <span class="text-xs" style="font-weight:800;">Lecteur YouTube dans l’appli</span>
+          <span class="text-xs muted">Sans quitter ta séance</span>
+        </div>
+
+        <div class="chip-row" id="music-presets">
+          <button type="button" class="chip" data-yt-id="jfKfPfyJRdk">Lofi Focus</button>
+          <button type="button" class="chip" data-yt-id="4xDzrJKXOOY">Synthwave Gym</button>
+          <button type="button" class="chip" data-yt-id="7NOSDKb0HlU">Beats Training</button>
+        </div>
+
+        <div style="display:flex; gap:6px;">
+          <input id="music-url-input" type="url" class="form-input" style="padding:8px 10px; font-size:12px;" placeholder="Colle un lien vidéo ou playlist YouTube…" />
+          <button id="btn-load-yt" type="button" class="btn-ghost" style="white-space:nowrap; background:var(--primary); border-color:var(--primary); color:#fff;">Lire</button>
+        </div>
+
+        <div id="music-embed-wrap" class="music-embed-box hidden">
+          <iframe id="music-iframe" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen title="Lecteur YouTube"></iframe>
+        </div>
+
+        <p class="text-xs muted" style="margin:0;">
+          Astuce : tu peux fermer ce panneau pendant que la musique YouTube Music joue en arrière-plan sur ton téléphone — nos bips et annonces vocales passent par-dessus.
+        </p>
+      </div>
+    </div>
+  </aside>
+
+  <!-- PRO REST TIMER OVERLAY -->
+  <div id="rest-overlay" class="overlay-modal hidden">
+    <div class="modal-sheet" style="max-width:380px; padding:20px; text-align:center; gap:14px;">
+      <div class="row-between">
+        <span id="rest-status-pill" class="badge">Repos en cours</span>
+        <span id="rest-set-badge" class="text-xs muted tabular" style="font-weight:700;"></span>
+      </div>
+
+      <div class="ring-wrap">
+        <svg class="ring-svg" viewBox="0 0 200 200">
+          <circle cx="100" cy="100" r="88" fill="none" stroke="var(--border)" stroke-width="11"></circle>
+          <circle id="rest-ring" cx="100" cy="100" r="88" fill="none" stroke="var(--primary)" stroke-width="11" stroke-linecap="round" stroke-dasharray="552.92" stroke-dashoffset="0" class="ring-progress"></circle>
+        </svg>
+        <div class="ring-center">
+          <div id="rest-countdown" class="ring-time tabular">01:00</div>
+          <div id="rest-subtext" class="text-xs muted" style="margin-top:6px; font-weight:600;">Récupère et prépare ta charge</div>
+        </div>
+      </div>
+
+      <div id="rest-controls-row" class="grid-3">
+        <button id="btn-rest-minus" type="button" class="btn-ghost" style="padding:10px;">−15 s</button>
+        <button id="btn-rest-pause" type="button" class="btn-ghost" style="padding:10px;">Pause</button>
+        <button id="btn-rest-plus" type="button" class="btn-ghost" style="padding:10px;">+15 s</button>
+      </div>
+
+      <div id="rest-coach-note" class="coach-banner hidden" style="text-align:left;"></div>
+
+      <div class="subpanel stack-sm" style="text-align:left;">
+        <div class="row-between">
+          <span class="text-xs muted" style="font-weight:700;">À préparer pour la reprise</span>
+          <span id="rest-delta-badge" class="badge hidden"></span>
+        </div>
+        <div id="rest-next-title" class="text-sm" style="font-weight:800;"></div>
+        <div class="row-between">
+          <div id="rest-next-target" class="text-primary tabular" style="font-size:16px; font-weight:900;"></div>
+          <div id="rest-next-machine" class="text-xs muted truncate"></div>
+        </div>
+        <div id="rest-plates-line" class="row-between text-xs muted hidden" style="padding-top:8px; border-top:1px solid var(--border);"></div>
+      </div>
+
+      <button id="btn-rest-continue" type="button" class="btn btn-primary">
+        Passer le repos et reprendre →
+      </button>
+    </div>
+  </div>
+
+  <!-- DEMO / REST DAY MODAL -->
+  <div id="demo-modal" class="overlay-modal hidden">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div class="min-w-0">
+          <h2 id="modal-exo-name" class="h3 truncate"></h2>
+          <p id="modal-exo-machine" class="text-xs muted truncate" style="margin:2px 0 0;"></p>
+        </div>
+        <button id="btn-close-modal" type="button" class="btn-ghost" aria-label="Fermer">✕</button>
+      </div>
+      <div id="modal-exo-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="data/program.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
