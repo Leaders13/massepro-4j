@@ -55,6 +55,7 @@
     if (!st.activeSessionDraft) st.activeSessionDraft = null;
     if (typeof st.reminderHour !== 'string') st.reminderHour = '18:00';
     if (window.FORGE_NUTRITION) window.FORGE_NUTRITION.ensureNutritionState(st);
+    if (window.FORGE_ROUTINE) window.FORGE_ROUTINE.ensureRoutineState(st);
     return st;
   }
 
@@ -1378,6 +1379,7 @@
   function renderNutritionView() {
     clearPlayers();
     releaseWakeLock();
+    if (window.FORGE_ROUTINE) window.FORGE_ROUTINE.stopTimers();
     currentView = 'nutrition';
     currentTab = 'nutrition';
     if (window.FORGE_NUTRITION) {
@@ -1396,13 +1398,43 @@
     }
   }
 
+  function renderRoutineView() {
+    clearPlayers();
+    releaseWakeLock();
+    if (window.FORGE_NUTRITION) window.FORGE_NUTRITION.stopBarcodeCamera();
+    currentView = 'routine';
+    currentTab = 'routine';
+    if (window.FORGE_ROUTINE) {
+      window.FORGE_ROUTINE.renderRoutineView({
+        appState,
+        saveState,
+        getActiveGoal,
+        todayIsoKey,
+        getTodayDailyLog,
+        markTodayActive,
+        startStandaloneCardio,
+        startAbsCircuit,
+        renderCatalogView,
+        soundSetDone,
+        soundTimerDone: soundExerciseDone,
+        soundTick: soundCountdownTick,
+        mainEl,
+        headerTitleEl,
+        headerSubtitleEl,
+        setNavState
+      });
+    }
+  }
+
   document.querySelectorAll('.nav-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       if (currentView === 'workout' || currentView === 'cardio_active' || currentView === 'abs_active' || currentView === 'warmup') return;
       if (window.FORGE_NUTRITION) window.FORGE_NUTRITION.stopBarcodeCamera();
+      if (window.FORGE_ROUTINE) window.FORGE_ROUTINE.stopTimers();
       currentTab = btn.dataset.tab;
       if (currentTab === 'today') renderTodayView();
       else if (currentTab === 'nutrition') renderNutritionView();
+      else if (currentTab === 'routine') renderRoutineView();
       else if (currentTab === 'catalog') renderCatalogView();
       else if (currentTab === 'stats') renderStatsView();
       else if (currentTab === 'profile') renderProfileView();
@@ -3622,10 +3654,10 @@
   function renderCatalogView() {
     clearPlayers();
     currentView = 'catalog';
-    currentTab = 'catalog';
-    headerTitleEl.textContent = 'Démos 3D & Variantes';
+    currentTab = 'routine';
+    headerTitleEl.textContent = 'Bibliothèque 3D';
     headerSubtitleEl.textContent = '47 visuels 3D anatomiques dédiés';
-    setNavState('catalog', true);
+    setNavState('routine', true);
 
     const allExos = Object.values(EXERCISES);
     const filtered = catalogFilter === 'Tous' ? allExos
@@ -3634,6 +3666,11 @@
 
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
+        <div class="row-between">
+          <button id="btn-cat-back-routine" type="button" class="btn-ghost" style="padding:7px 11px; font-size:12px;">← Retour Routine</button>
+          <span class="badge">47 visuels 3D</span>
+        </div>
+
         <div class="chip-row no-scrollbar">
           ${['Tous', 'Haut', 'Bas', 'Abdos', 'Cardio'].map(f => `
             <button type="button" data-filter="${f}" class="cat-filter-btn chip ${catalogFilter === f ? 'active' : ''}">
@@ -3700,6 +3737,8 @@
       </div>
     `;
 
+    const backRoutineBtn = document.getElementById('btn-cat-back-routine');
+    if (backRoutineBtn) backRoutineBtn.addEventListener('click', renderRoutineView);
     document.querySelectorAll('.cat-filter-btn').forEach(btn => btn.addEventListener('click', () => { catalogFilter = btn.dataset.filter; renderCatalogView(); }));
     document.querySelectorAll('.cat-exo-btn').forEach(btn => btn.addEventListener('click', () => openDemoModal(btn.dataset.exId, btn.dataset.varId)));
     document.querySelectorAll('.cat-abs-btn').forEach(btn => btn.addEventListener('click', () => openAbsDemoModal(btn.dataset.absDemo)));
