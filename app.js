@@ -877,345 +877,8 @@
   }
 
   /* ============================================================
-     5. YOUTUBE IFRAME PLAYER API + MINI MUSIC BAR + SAVED PLAYLISTS
+     5. (Module Musique retiré en v20 pour un en-tête épuré)
      ============================================================ */
-  const musicDrawerEl = document.getElementById('music-drawer');
-  const musicBtnEl = document.getElementById('btn-music-toggle');
-  const miniBarEl = document.getElementById('mini-music-bar');
-  const miniTitleEl = document.getElementById('mini-music-title');
-  const miniSubEl = document.getElementById('mini-music-sub');
-  const miniPlayBtn = document.getElementById('btn-mini-play');
-  const drawerTitleEl = document.getElementById('drawer-track-title');
-  const drawerStatusEl = document.getElementById('drawer-track-status');
-  const drawerLiveBadge = document.getElementById('drawer-live-badge');
-  const drawerPlayBtn = document.getElementById('btn-yt-play');
-  const musicEmbedWrap = document.getElementById('music-embed-wrap');
-  const playlistsListEl = document.getElementById('music-playlists-list');
-  const musicNameInput = document.getElementById('music-name-input');
-  const musicUrlInput = document.getElementById('music-url-input');
-  const musicErrorEl = document.getElementById('music-error-msg');
-
-  let ytApiLoaded = false;
-  let ytApiLoading = false;
-  let ytPlayer = null;
-  let ytReady = false;
-  let ytIsPlaying = false;
-  let activePlaylistItem = null;
-  let pendingPlayItem = null;
-
-  function getAllPlaylists() {
-    return [...(appState.playlists || []), ...DEFAULT_PLAYLISTS];
-  }
-
-  function parseYouTubeUrl(input) {
-    const raw = (input || '').trim();
-    if (!raw) return null;
-    if (/^[a-zA-Z0-9_-]{11}$/.test(raw)) return { type: 'video', videoId: raw, listId: null };
-    try {
-      const u = new URL(raw.startsWith('http') ? raw : `https://${raw}`);
-      const listId = u.searchParams.get('list');
-      const videoId = u.searchParams.get('v')
-        || (u.hostname.includes('youtu.be') ? u.pathname.slice(1).split('/')[0] : null)
-        || (u.pathname.includes('/shorts/') ? u.pathname.split('/shorts/')[1].split('/')[0] : null);
-      if (listId) return { type: 'playlist', listId, videoId: videoId || null };
-      if (videoId) return { type: 'video', videoId, listId: null };
-    } catch (e) {}
-    return null;
-  }
-
-  function ensureYouTubeApi(onReadyCb) {
-    if (ytApiLoaded && window.YT && window.YT.Player) {
-      onReadyCb();
-      return;
-    }
-    window.onYouTubeIframeAPIReady = () => {
-      ytApiLoaded = true;
-      onReadyCb();
-    };
-    if (!ytApiLoading) {
-      ytApiLoading = true;
-      const tag = document.createElement('script');
-      tag.src = 'https://www.youtube.com/iframe_api';
-      document.head.appendChild(tag);
-    }
-  }
-
-  function syncMusicTransportUI() {
-    const hasActive = Boolean(activePlaylistItem);
-    miniBarEl.classList.toggle('hidden', !hasActive);
-    document.body.classList.toggle('has-mini-bar', hasActive);
-    musicBtnEl.classList.toggle('active', !musicDrawerEl.classList.contains('hidden') || ytIsPlaying);
-
-    if (!hasActive) return;
-
-    let liveTrackTitle = activePlaylistItem.name;
-    try {
-      if (ytPlayer && typeof ytPlayer.getVideoData === 'function') {
-        const vd = ytPlayer.getVideoData();
-        if (vd && vd.title) liveTrackTitle = vd.title;
-      }
-    } catch (e) {}
-
-    miniTitleEl.textContent = liveTrackTitle;
-    miniSubEl.textContent = ytIsPlaying ? `${activePlaylistItem.name} · En lecture` : `${activePlaylistItem.name} · En pause`;
-    miniPlayBtn.textContent = ytIsPlaying ? '⏸' : '▶';
-
-    drawerTitleEl.textContent = liveTrackTitle;
-    drawerStatusEl.textContent = ytIsPlaying ? `Lecture en cours · ${activePlaylistItem.name}` : `En pause · ${activePlaylistItem.name}`;
-    drawerPlayBtn.textContent = ytIsPlaying ? '⏸ Pause' : '▶ Play';
-    drawerLiveBadge.classList.toggle('hidden', !ytIsPlaying);
-    if (ytIsPlaying) {
-      drawerLiveBadge.textContent = 'En lecture';
-      drawerLiveBadge.className = 'badge badge-success';
-    }
-  }
-
-  function loadItemIntoPlayer(item) {
-    activePlaylistItem = item;
-    musicEmbedWrap.classList.remove('hidden');
-    renderPlaylistsList();
-    syncMusicTransportUI();
-
-    ensureYouTubeApi(() => {
-      if (!ytPlayer) {
-        const playerVars = {
-          autoplay: 1,
-          playsinline: 1,
-          rel: 0,
-          modestbranding: 1
-        };
-        const cfg = {
-          height: '100%',
-          width: '100%',
-          playerVars,
-          events: {
-            onReady: (ev) => {
-              ytReady = true;
-              const target = pendingPlayItem || activePlaylistItem;
-              pendingPlayItem = null;
-              if (target) triggerYtPlayback(target);
-            },
-            onStateChange: (ev) => {
-              const YT = window.YT;
-              if (!YT) return;
-              ytIsPlaying = (ev.data === YT.PlayerState.PLAYING || ev.data === YT.PlayerState.BUFFERING);
-              syncMusicTransportUI();
-            }
-          }
-        };
-        if (item.listId) {
-          cfg.playerVars.listType = 'playlist';
-          cfg.playerVars.list = item.listId;
-          if (item.videoId) cfg.videoId = item.videoId;
-        } else {
-          cfg.videoId = item.videoId;
-        }
-        pendingPlayItem = null;
-        ytPlayer = new window.YT.Player('yt-player-host', cfg);
-      } else if (ytReady) {
-        triggerYtPlayback(item);
-      } else {
-        pendingPlayItem = item;
-      }
-    });
-  }
-
-  function triggerYtPlayback(item) {
-    if (!ytPlayer) return;
-    try {
-      if (item.listId) {
-        ytPlayer.loadPlaylist({ list: item.listId, listType: 'playlist', index: 0 });
-      } else if (item.videoId) {
-        ytPlayer.loadVideoById(item.videoId);
-      }
-      ytIsPlaying = true;
-      syncMusicTransportUI();
-    } catch (e) {}
-  }
-
-  function musicTogglePlay() {
-    if (!activePlaylistItem) {
-      loadItemIntoPlayer(getAllPlaylists()[0]);
-      return;
-    }
-    if (!ytPlayer || !ytReady) return;
-    try {
-      if (ytIsPlaying) { ytPlayer.pauseVideo(); ytIsPlaying = false; }
-      else { ytPlayer.playVideo(); ytIsPlaying = true; }
-      syncMusicTransportUI();
-    } catch (e) {}
-  }
-
-  function musicNext() {
-    if (!activePlaylistItem) { loadItemIntoPlayer(getAllPlaylists()[0]); return; }
-    if (ytPlayer && ytReady && activePlaylistItem.listId) {
-      try { ytPlayer.nextVideo(); return; } catch (e) {}
-    }
-    // Otherwise cycle through saved playlists
-    const all = getAllPlaylists();
-    const idx = all.findIndex(p => p.id === activePlaylistItem.id);
-    loadItemIntoPlayer(all[(idx + 1) % all.length]);
-  }
-
-  function musicPrev() {
-    if (!activePlaylistItem) { loadItemIntoPlayer(getAllPlaylists()[0]); return; }
-    if (ytPlayer && ytReady && activePlaylistItem.listId) {
-      try { ytPlayer.previousVideo(); return; } catch (e) {}
-    }
-    const all = getAllPlaylists();
-    const idx = all.findIndex(p => p.id === activePlaylistItem.id);
-    loadItemIntoPlayer(all[(idx - 1 + all.length) % all.length]);
-  }
-
-  function renderPlaylistsList() {
-    const all = getAllPlaylists();
-    playlistsListEl.innerHTML = all.map(item => {
-      const isAct = activePlaylistItem && activePlaylistItem.id === item.id;
-      return `
-        <div class="playlist-row ${isAct ? 'active' : ''}">
-          <button type="button" data-play-id="${item.id}" class="pl-play-btn min-w-0" style="flex:1; text-align:left; display:flex; align-items:center; gap:8px;">
-            <span style="font-size:13px;">${isAct && ytIsPlaying ? '🔊' : '▶'}</span>
-            <div class="min-w-0">
-              <div class="text-xs truncate" style="font-weight:800;">${escapeHtml(item.name)}</div>
-              <div class="text-xs muted" style="font-size:11px;">${item.listId ? 'Playlist YouTube' : 'Mix / Radio'}</div>
-            </div>
-          </button>
-          ${!item.builtIn ? `<button type="button" data-del-pl="${item.id}" class="pl-del-btn btn-ghost muted" style="padding:4px 8px;" aria-label="Supprimer">✕</button>` : ''}
-        </div>
-      `;
-    }).join('');
-
-    playlistsListEl.querySelectorAll('.pl-play-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const found = getAllPlaylists().find(p => p.id === btn.dataset.playId);
-        if (found) loadItemIntoPlayer(found);
-      });
-    });
-
-    playlistsListEl.querySelectorAll('.pl-del-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        appState.playlists = (appState.playlists || []).filter(p => p.id !== btn.dataset.delPl);
-        saveState();
-        renderPlaylistsList();
-      });
-    });
-  }
-
-  const tabMusicYtmBtn = document.getElementById('tab-music-ytm');
-  const tabMusicEmbedBtn = document.getElementById('tab-music-embed');
-  const panelMusicYtm = document.getElementById('music-panel-ytm');
-  const panelMusicEmbed = document.getElementById('music-panel-embed');
-  const ytmListEl = document.getElementById('ytm-shortcuts-list');
-  const ytmNameInput = document.getElementById('ytm-name-input');
-  const ytmUrlInput = document.getElementById('ytm-url-input');
-  const ytmErrorEl = document.getElementById('ytm-error-msg');
-
-  function setMusicDrawerTab(mode) {
-    const isYtm = mode === 'ytm';
-    tabMusicYtmBtn.classList.toggle('active', isYtm);
-    tabMusicEmbedBtn.classList.toggle('active', !isYtm);
-    panelMusicYtm.classList.toggle('hidden', !isYtm);
-    panelMusicEmbed.classList.toggle('hidden', isYtm);
-  }
-
-  tabMusicYtmBtn.addEventListener('click', () => setMusicDrawerTab('ytm'));
-  tabMusicEmbedBtn.addEventListener('click', () => setMusicDrawerTab('embed'));
-
-  function toYtmUrl(raw) {
-    const parsed = parseYouTubeUrl(raw);
-    if (!parsed) return null;
-    if (parsed.listId) return `https://music.youtube.com/playlist?list=${encodeURIComponent(parsed.listId)}`;
-    if (parsed.videoId) return `https://music.youtube.com/watch?v=${encodeURIComponent(parsed.videoId)}`;
-    return null;
-  }
-
-  function renderYtmShortcuts() {
-    if (!Array.isArray(appState.ytmShortcuts)) appState.ytmShortcuts = [];
-    const defaults = [
-      { id: 'def_liked', name: 'Mes titres likés (YouTube Music)', url: 'https://music.youtube.com/playlist?list=LM', builtIn: true },
-      { id: 'def_library', name: 'Ma bibliothèque YouTube Music', url: 'https://music.youtube.com/library/playlists', builtIn: true }
-    ];
-    const all = [...appState.ytmShortcuts, ...defaults];
-    ytmListEl.innerHTML = all.map(s => `
-      <div class="playlist-row">
-        <a href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer" class="min-w-0" style="flex:1; text-decoration:none; color:var(--fg); display:flex; align-items:center; gap:8px;">
-          <span class="text-primary" style="font-size:13px;">▶</span>
-          <div class="min-w-0">
-            <div class="text-xs truncate" style="font-weight:800;">${escapeHtml(s.name)}</div>
-            <div class="text-xs muted" style="font-size:11px;">Ouvre dans YouTube Music (0 pub)</div>
-          </div>
-        </a>
-        ${!s.builtIn ? `<button type="button" data-del-ytm="${s.id}" class="ytm-del-btn btn-ghost muted" style="padding:4px 8px;" aria-label="Supprimer">✕</button>` : '<span class="text-xs muted">↗</span>'}
-      </div>
-    `).join('');
-
-    ytmListEl.querySelectorAll('.ytm-del-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        appState.ytmShortcuts = appState.ytmShortcuts.filter(x => x.id !== btn.dataset.delYtm);
-        saveState();
-        renderYtmShortcuts();
-      });
-    });
-  }
-
-  document.getElementById('btn-save-ytm').addEventListener('click', () => {
-    ytmErrorEl.classList.add('hidden');
-    const url = ytmUrlInput.value.trim();
-    const cleanUrl = toYtmUrl(url);
-    if (!cleanUrl) {
-      ytmErrorEl.textContent = 'Colle un lien de playlist YouTube Music ou YouTube (ex. music.youtube.com/playlist?list=…).';
-      ytmErrorEl.classList.remove('hidden');
-      return;
-    }
-    if (!Array.isArray(appState.ytmShortcuts)) appState.ytmShortcuts = [];
-    const name = ytmNameInput.value.trim() || `Playlist Salle #${appState.ytmShortcuts.length + 1}`;
-    appState.ytmShortcuts.unshift({ id: 'ytm_' + Date.now(), name, url: cleanUrl, builtIn: false });
-    saveState();
-    ytmNameInput.value = '';
-    ytmUrlInput.value = '';
-    renderYtmShortcuts();
-  });
-
-  musicBtnEl.addEventListener('click', () => {
-    musicDrawerEl.classList.toggle('hidden');
-    renderYtmShortcuts();
-    renderPlaylistsList();
-    syncMusicTransportUI();
-  });
-  document.getElementById('btn-close-music').addEventListener('click', () => {
-    musicDrawerEl.classList.add('hidden');
-    syncMusicTransportUI();
-  });
-  document.getElementById('mini-music-expand').addEventListener('click', () => {
-    musicDrawerEl.classList.remove('hidden');
-    setMusicDrawerTab('embed');
-    renderPlaylistsList();
-    syncMusicTransportUI();
-  });
-  document.getElementById('btn-mini-play').addEventListener('click', musicTogglePlay);
-  document.getElementById('btn-mini-prev').addEventListener('click', musicPrev);
-  document.getElementById('btn-mini-next').addEventListener('click', musicNext);
-  document.getElementById('btn-yt-play').addEventListener('click', musicTogglePlay);
-  document.getElementById('btn-yt-prev').addEventListener('click', musicPrev);
-  document.getElementById('btn-yt-next').addEventListener('click', musicNext);
-
-  document.getElementById('btn-save-yt').addEventListener('click', () => {
-    musicErrorEl.classList.add('hidden');
-    const url = musicUrlInput.value.trim();
-    const parsed = parseYouTubeUrl(url);
-    if (!parsed) {
-      musicErrorEl.textContent = 'Lien invalide — colle une URL de playlist publique YouTube ou YouTube Music.';
-      musicErrorEl.classList.remove('hidden');
-      return;
-    }
-    const customName = musicNameInput.value.trim() || (parsed.listId ? `Playlist Salle #${appState.playlists.length + 1}` : `Mix Perso #${appState.playlists.length + 1}`);
-    const newItem = { id: 'pl_' + Date.now(), name: customName, ...parsed, builtIn: false };
-    appState.playlists.unshift(newItem);
-    saveState();
-    musicNameInput.value = '';
-    musicUrlInput.value = '';
-    loadItemIntoPlayer(newItem);
-  });
 
   /* ============================================================
      6. 3D STUDIO ANATOMICAL PLAYER
@@ -3064,37 +2727,41 @@
   const CARDIO_SUMMITS = [
     {
       id: 'montmartre', icon: '⛪', name: 'Butte Montmartre', heightM: 130,
+      img: 'assets/summits/montmartre.webp?v=20',
       milestones: [
-        { m: 40, label: 'Place des Abbesses' },
-        { m: 85, label: 'Haut du Funiculaire' },
-        { m: 130, label: 'Parvis du Sacré-Cœur 🏆' }
+        { m: 40, short: 'Abbesses', label: 'Place des Abbesses (40 m)' },
+        { m: 85, short: 'Funiculaire', label: 'Haut du Funiculaire (85 m)' },
+        { m: 130, short: 'Sacré-Cœur', label: 'Parvis du Sacré-Cœur 🏆' }
       ]
     },
     {
       id: 'eiffel', icon: '🗼', name: 'Tour Eiffel', heightM: 300,
+      img: 'assets/summits/eiffel.webp?v=20',
       milestones: [
-        { m: 57, label: '1er étage (57 m)' },
-        { m: 115, label: '2e étage (115 m)' },
-        { m: 210, label: 'Dernier tronçon (210 m)' },
-        { m: 300, label: 'Sommet Tour Eiffel 🏆' }
+        { m: 57, short: '1er étage', label: '1er étage (57 m)' },
+        { m: 115, short: '2e étage', label: '2e étage (115 m)' },
+        { m: 210, short: 'Antenne', label: 'Dernier tronçon (210 m)' },
+        { m: 300, short: 'Sommet', label: 'Sommet Tour Eiffel 🏆' }
       ]
     },
     {
       id: 'galibier', icon: '⛰️', name: 'Col du Galibier', heightM: 500,
+      img: 'assets/summits/galibier.webp?v=20',
       milestones: [
-        { m: 125, label: 'Plan Lachat (125 m)' },
-        { m: 250, label: 'Mi-col (250 m)' },
-        { m: 380, label: 'Dernier lacet (380 m)' },
-        { m: 500, label: 'Sommet Galibier 🏆' }
+        { m: 125, short: 'Plan Lachat', label: 'Plan Lachat (125 m)' },
+        { m: 250, short: 'Mi-col', label: 'Mi-col (250 m)' },
+        { m: 380, short: 'Dernier lacet', label: 'Dernier lacet (380 m)' },
+        { m: 500, short: 'Sommet', label: 'Sommet Galibier 🏆' }
       ]
     },
     {
       id: 'burj', icon: '🏙️', name: 'Burj Khalifa', heightM: 828,
+      img: 'assets/summits/burj.webp?v=20',
       milestones: [
-        { m: 200, label: '50e étage (200 m)' },
-        { m: 452, label: 'At The Top (452 m)' },
-        { m: 650, label: 'Niveau 150 (650 m)' },
-        { m: 828, label: 'Flèche Burj Khalifa 🏆' }
+        { m: 200, short: '50e étage', label: '50e étage (200 m)' },
+        { m: 452, short: 'At The Top', label: 'At The Top (452 m)' },
+        { m: 650, short: 'Niv. 150', label: 'Niveau 150 (650 m)' },
+        { m: 828, short: 'Flèche', label: 'Flèche Burj Khalifa 🏆' }
       ]
     }
   ];
@@ -3116,7 +2783,6 @@
       const mPerSec = (c.speedKmh * 1000) / 3600;
       return mPerSec * (Math.max(1, c.incline) / 100);
     }
-    // Equivalent climb rate for elliptical / rower so Ascension works on all cardio machines
     return 0.14;
   }
 
@@ -3134,14 +2800,66 @@
     c.burnedKcal += (deltaSec / 60) * c.kcalPerMin;
   }
 
+  function buildConfettiSparksHtml() {
+    const colors = ['#4ade80', '#fbbf24', '#f87171', '#38bdf8', '#c084fc', '#fde047'];
+    let html = '';
+    for (let i = 0; i < 16; i++) {
+      const angle = (i * 22.5) * (Math.PI / 180);
+      const dist = 58 + (i % 3) * 24;
+      const dx = Math.round(Math.cos(angle) * dist);
+      const dy = Math.round(Math.sin(angle) * dist);
+      const col = colors[i % colors.length];
+      const delay = (i % 4) * 45;
+      html += `<span class="burst-spark" style="--dx:${dx}px; --dy:${dy}px; --col:${col}; animation-delay:${delay}ms;"></span>`;
+    }
+    return html;
+  }
+
+  function triggerMilestoneBurstDom(c, summit, ms, isFinalSummit) {
+    c.activeCelebration = {
+      title: isFinalSummit ? 'SOMMET ATTEINT ! 🏆' : 'PALIER FRANCHI ! ✨',
+      subtitle: `${summit.icon} ${ms.label}`,
+      encouragement: isFinalSummit
+        ? 'Incroyable ascension ! Tu viens de conquérir tout le monument !'
+        : 'Super rythme, tu grimpes fort — cap sur le palier suivant !',
+      isFinal: isFinalSummit,
+      expiresAt: Date.now() + 5200
+    };
+    const overlay = document.getElementById('cardio-burst-overlay');
+    if (overlay) {
+      overlay.innerHTML = `
+        <div class="burst-shockwave"></div>
+        <div class="burst-sparks-wrap">${buildConfettiSparksHtml()}</div>
+        <div class="burst-card ${isFinalSummit ? 'is-final' : ''}">
+          <div class="burst-trophy">${isFinalSummit ? '🏆' : '🌟'}</div>
+          <div class="burst-title">${escapeHtml(c.activeCelebration.title)}</div>
+          <div class="burst-sub">${escapeHtml(c.activeCelebration.subtitle)}</div>
+          <div class="burst-msg">${escapeHtml(c.activeCelebration.encouragement)}</div>
+        </div>
+      `;
+      overlay.classList.remove('hidden');
+      overlay.classList.remove('is-playing');
+      void overlay.offsetWidth;
+      overlay.classList.add('is-playing');
+      clearTimeout(c.burstTimeoutId);
+      c.burstTimeoutId = setTimeout(() => {
+        if (activeCardio) activeCardio.activeCelebration = null;
+        const ov = document.getElementById('cardio-burst-overlay');
+        if (ov) { ov.classList.remove('is-playing'); ov.classList.add('hidden'); }
+      }, 5200);
+    }
+  }
+
   function checkCardioSummitMilestones(c) {
     const summit = CARDIO_SUMMITS.find(s => s.id === c.summitId) || CARDIO_SUMMITS[0];
     summit.milestones.forEach((ms, idx) => {
       const key = `${summit.id}:${idx}`;
       if (!c.reachedMilestones.has(key) && c.climbedMeters >= ms.m) {
         c.reachedMilestones.add(key);
-        c.milestoneBanner = `🎉 Palier franchi : ${summit.icon} ${ms.label} !`;
+        const isFinal = idx === summit.milestones.length - 1;
+        c.milestoneBanner = `🏆 Palier franchi : ${summit.icon} ${ms.label} !`;
         soundExerciseDone();
+        triggerMilestoneBurstDom(c, summit, ms, isFinal);
       }
     });
   }
@@ -3149,6 +2867,7 @@
   function startCardioSession(standalone = false) {
     clearPlayers();
     if (activeCardio?.intervalId) clearInterval(activeCardio.intervalId);
+    if (activeCardio?.burstTimeoutId) clearTimeout(activeCardio.burstTimeoutId);
     if (activeAbs?.intervalId) { clearInterval(activeAbs.intervalId); activeAbs = null; }
 
     const cf = CARDIO_FINISHERS[finisherSelection.cardioId];
@@ -3165,6 +2884,8 @@
       summitId: defaultSummit,
       reachedMilestones: new Set(),
       milestoneBanner: '',
+      activeCelebration: null,
+      burstTimeoutId: null,
       videoPanelOpen: false,
       embedVideoId: '',
       notifEnabled: (typeof Notification !== 'undefined' && Notification.permission === 'granted'),
@@ -3221,10 +2942,12 @@
     const summit = CARDIO_SUMMITS.find(s => s.id === c.summitId) || CARDIO_SUMMITS[0];
     const climbM = Math.round(c.climbedMeters);
     const summitPct = Math.min(100, Math.round((c.climbedMeters / summit.heightM) * 100));
-    const nextMs = summit.milestones.find(ms => c.climbedMeters < ms.m) || summit.milestones[summit.milestones.length - 1];
+    const nextMsIdx = summit.milestones.findIndex(ms => c.climbedMeters < ms.m);
+    const nextMs = nextMsIdx >= 0 ? summit.milestones[nextMsIdx] : summit.milestones[summit.milestones.length - 1];
+    const prevMsM = nextMsIdx > 0 ? summit.milestones[nextMsIdx - 1].m : 0;
+    const nextMsSpan = Math.max(1, nextMs.m - prevMsM);
+    const nextMsPct = nextMsIdx < 0 ? 100 : Math.min(100, Math.max(0, Math.round(((c.climbedMeters - prevMsM) / nextMsSpan) * 100)));
     const endHourText = formatEndClock(c.remainingSec * 1000);
-    const dotX = (18 + (summitPct / 100) * 264).toFixed(1);
-    const dotY = (82 - (summitPct / 100) * 62).toFixed(1);
 
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
@@ -3235,50 +2958,82 @@
           </button>
         </div>
 
-        <!-- 1. CARTE PRINCIPALE : ASCENSION DE SOMMET (CHRONO MASQUÉ) OU ANNEAU CLASSIQUE -->
+        <!-- 1. CARTE PRINCIPALE : SCÈNE 3D ASCENSION DE SOMMET OU ANNEAU CHRONO -->
         <section class="card stack-md" style="text-align:center;">
           ${c.hideTime ? `
-            <!-- MODE ANTI-ENNUI : ASCENSION DE SOMMET SANS COMPTEUR DE SECONDES -->
+            <!-- SCÈNE 3D CINÉMATIQUE ANTI-ENNUI -->
             <div class="stack-sm" style="text-align:left;">
-              <div class="row-between">
-                <div>
-                  <div class="eyebrow" style="color:#c4b5fd;">⛰️ Mode Ascension · Sans surveiller le temps</div>
-                  <div class="h3" style="margin-top:2px;">${summit.icon} ${escapeHtml(summit.name)} <span class="muted text-xs tabular">(${summit.heightM} m)</span></div>
-                </div>
-                <span id="cardio-summit-pct" class="badge badge-success tabular" style="font-size:12px;">${summitPct}%</span>
-              </div>
+              <div class="summit-3d-stage">
+                <img src="${escapeHtml(summit.img)}" alt="${escapeHtml(summit.name)} 3D" class="summit-3d-img" />
+                <div class="summit-3d-vignette"></div>
 
-              <div class="summit-stage">
-                <svg class="summit-svg" viewBox="0 0 300 96" preserveAspectRatio="none">
-                  <defs>
-                    <linearGradient id="summitFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.35"/>
-                      <stop offset="100%" stop-color="#0b0d10" stop-opacity="0.05"/>
-                    </linearGradient>
-                  </defs>
-                  <path d="M 10 88 L 95 56 L 175 40 L 282 18 L 292 88 Z" fill="url(#summitFill)" stroke="rgba(167,139,250,0.35)" stroke-width="1.5"/>
-                  <line x1="18" y1="82" x2="282" y2="20" stroke="rgba(255,255,255,0.16)" stroke-width="3" stroke-dasharray="5 5" stroke-linecap="round"/>
-                  <line id="cardio-summit-line" x1="18" y1="82" x2="${dotX}" y2="${dotY}" stroke="#22c55e" stroke-width="4" stroke-linecap="round"/>
-                  <circle id="cardio-summit-dot" cx="${dotX}" cy="${dotY}" r="6" fill="#4ade80" stroke="#0b0d10" stroke-width="2"/>
-                </svg>
-                <div class="row-between" style="margin-top:6px;">
+                <!-- HUD HAUT -->
+                <div class="summit-hud-top">
+                  <div class="min-w-0">
+                    <div class="summit-hud-eyebrow">⛰️ ASCENSION 3D</div>
+                    <div class="summit-hud-title truncate">${summit.icon} ${escapeHtml(summit.name)} <span class="tabular" style="opacity:0.75; font-size:11px;">(${summit.heightM} m)</span></div>
+                  </div>
+                  <span id="cardio-summit-pct" class="summit-pct-pill tabular">${summitPct}%</span>
+                </div>
+
+                <!-- JAUGE VERTICALE LUMINEUSE D'ALTITUDE + BALISES -->
+                <div class="summit-alt-rail" aria-hidden="true">
+                  <div class="summit-alt-track">
+                    <div id="cardio-alt-fill" class="summit-alt-fill" style="height:${summitPct}%;"></div>
+                    ${summit.milestones.map((ms, idx) => {
+                      const pctPos = Math.min(100, Math.round((ms.m / summit.heightM) * 100));
+                      const done = c.climbedMeters >= ms.m;
+                      return `<span class="summit-rail-dot ${done ? 'done' : ''}" data-msidx="${idx}" style="bottom:${pctPos}%;"></span>`;
+                    }).join('')}
+                    <div id="cardio-alt-beacon" class="summit-alt-beacon" style="bottom:${summitPct}%;"></div>
+                  </div>
+                </div>
+
+                <!-- HUD BAS (D+ · KCAL · HEURE DE FIN) -->
+                <div class="summit-hud-bottom">
                   <div>
-                    <div id="cardio-climb-val" class="h2 tabular" style="color:#4ade80; line-height:1;">+${climbM} m <span class="text-xs muted" style="font-weight:700;">D+</span></div>
-                    <div id="cardio-next-ms" class="text-xs muted" style="font-size:11px; margin-top:2px;">
-                      Prochain palier : <strong>${escapeHtml(nextMs.label)}</strong>
+                    <div id="cardio-climb-val" class="summit-climb-big tabular">+${climbM} m <span>D+</span></div>
+                    <div id="cardio-next-ms" class="summit-next-line">
+                      🎯 Cap : <strong>${escapeHtml(nextMs.label)}</strong>
                     </div>
                   </div>
                   <div style="text-align:right;">
-                    <div id="cardio-live-kcal" class="text-primary tabular" style="font-size:15px; font-weight:900;">${liveKcal} kcal</div>
-                    <div id="cardio-end-clock" class="text-xs muted tabular" style="font-size:11px;">🔔 Fin vers ${endHourText}</div>
+                    <div id="cardio-live-kcal" class="summit-kcal-pill tabular">${liveKcal} kcal</div>
+                    <div id="cardio-end-clock" class="summit-end-line tabular">🔔 Fin ~${endHourText}</div>
                   </div>
                 </div>
+
+                <!-- OVERLAY CÉLÉBRATION PALIER (CONFETTIS + ONDE + TROPHÉE) -->
+                <div id="cardio-burst-overlay" class="milestone-burst-overlay hidden"></div>
+              </div>
+
+              <!-- BARRE VERS LE PROCHAIN PALIER -->
+              <div class="summit-next-bar-wrap">
+                <div class="macro-mini-track" style="height:6px; background:rgba(255,255,255,0.06);">
+                  <div id="cardio-next-ms-bar" class="macro-mini-fill" style="width:${nextMsPct}%; background:linear-gradient(90deg, #22c55e, #fbbf24);"></div>
+                </div>
+              </div>
+
+              <!-- PISTE VISUELLE DES PALIERS DU MONUMENT -->
+              <div id="cardio-ms-track" class="summit-ms-grid">
+                ${summit.milestones.map((ms, idx) => {
+                  const done = c.climbedMeters >= ms.m;
+                  const isCurrent = idx === nextMsIdx;
+                  return `
+                    <div class="summit-ms-pill ${done ? 'done' : isCurrent ? 'current' : ''}" data-mspill="${idx}">
+                      <span class="summit-ms-icon">${done ? '✓' : (idx === summit.milestones.length - 1 ? '🏆' : (isCurrent ? '🔥' : '🔒'))}</span>
+                      <span class="truncate">${escapeHtml(ms.short)}</span>
+                      <strong class="tabular" style="opacity:0.8;">${ms.m}m</strong>
+                    </div>
+                  `;
+                }).join('')}
               </div>
 
               <div id="cardio-milestone-banner" class="coach-banner badge-success ${c.milestoneBanner ? '' : 'hidden'}" style="font-size:11.5px;">
                 ${escapeHtml(c.milestoneBanner)}
               </div>
 
+              <!-- CHOIX DU SOMMET 3D -->
               <div class="chip-row no-scrollbar" style="padding-top:2px;">
                 ${CARDIO_SUMMITS.map(sm => `
                   <button type="button" class="chip cardio-summit-btn ${c.summitId === sm.id ? 'active' : ''}" data-summit="${sm.id}" style="padding:5px 9px; font-size:11px;">
@@ -3498,7 +3253,11 @@
     const summit = CARDIO_SUMMITS.find(s => s.id === c.summitId) || CARDIO_SUMMITS[0];
     const climbM = Math.round(c.climbedMeters);
     const summitPct = Math.min(100, Math.round((c.climbedMeters / summit.heightM) * 100));
-    const nextMs = summit.milestones.find(ms => c.climbedMeters < ms.m) || summit.milestones[summit.milestones.length - 1];
+    const nextMsIdx = summit.milestones.findIndex(ms => c.climbedMeters < ms.m);
+    const nextMs = nextMsIdx >= 0 ? summit.milestones[nextMsIdx] : summit.milestones[summit.milestones.length - 1];
+    const prevMsM = nextMsIdx > 0 ? summit.milestones[nextMsIdx - 1].m : 0;
+    const nextMsSpan = Math.max(1, nextMs.m - prevMsM);
+    const nextMsPct = nextMsIdx < 0 ? 100 : Math.min(100, Math.max(0, Math.round(((c.climbedMeters - prevMsM) / nextMsSpan) * 100)));
     const liveKcal = Math.round(c.burnedKcal);
     const endClock = formatEndClock(c.remainingSec * 1000);
 
@@ -3509,8 +3268,9 @@
     const climbValEl = document.getElementById('cardio-climb-val');
     const summitPctEl = document.getElementById('cardio-summit-pct');
     const nextMsEl = document.getElementById('cardio-next-ms');
-    const lineEl = document.getElementById('cardio-summit-line');
-    const dotEl = document.getElementById('cardio-summit-dot');
+    const nextMsBarEl = document.getElementById('cardio-next-ms-bar');
+    const altFillEl = document.getElementById('cardio-alt-fill');
+    const altBeaconEl = document.getElementById('cardio-alt-beacon');
     const msBannerEl = document.getElementById('cardio-milestone-banner');
     const endClockEl = document.getElementById('cardio-end-clock');
     const endClock2El = document.getElementById('cardio-end-clock-2');
@@ -3518,23 +3278,39 @@
     if (clockEl) clockEl.textContent = formatClock(Math.ceil(c.remainingSec));
     if (kcalEl) kcalEl.textContent = c.hideTime ? `${liveKcal} kcal` : `${liveKcal} kcal brûlées`;
     if (climbMiniEl) climbMiniEl.textContent = `⛰️ +${climbM} m · ${summit.icon} ${summitPct}%`;
-    if (climbValEl) climbValEl.innerHTML = `+${climbM} m <span class="text-xs muted" style="font-weight:700;">D+</span>`;
+    if (climbValEl) climbValEl.innerHTML = `+${climbM} m <span>D+</span>`;
     if (summitPctEl) summitPctEl.textContent = `${summitPct}%`;
-    if (nextMsEl) nextMsEl.innerHTML = `Prochain palier : <strong>${escapeHtml(nextMs.label)}</strong>`;
-    if (endClockEl) endClockEl.textContent = `🔔 Fin vers ${endClock}`;
+    if (nextMsEl) nextMsEl.innerHTML = `🎯 Cap : <strong>${escapeHtml(nextMs.label)}</strong>`;
+    if (nextMsBarEl) nextMsBarEl.style.width = `${nextMsPct}%`;
+    if (altFillEl) altFillEl.style.height = `${summitPct}%`;
+    if (altBeaconEl) altBeaconEl.style.bottom = `${summitPct}%`;
+    if (endClockEl) endClockEl.textContent = `🔔 Fin ~${endClock}`;
     if (endClock2El) endClock2El.textContent = endClock;
     if (msBannerEl && c.milestoneBanner) {
       msBannerEl.textContent = c.milestoneBanner;
       msBannerEl.classList.remove('hidden');
     }
-    if (lineEl && dotEl) {
-      const dotX = (18 + (summitPct / 100) * 264).toFixed(1);
-      const dotY = (82 - (summitPct / 100) * 62).toFixed(1);
-      lineEl.setAttribute('x2', dotX);
-      lineEl.setAttribute('y2', dotY);
-      dotEl.setAttribute('cx', dotX);
-      dotEl.setAttribute('cy', dotY);
-    }
+
+    // Update milestone rail dots & pills live
+    summit.milestones.forEach((ms, idx) => {
+      const done = c.climbedMeters >= ms.m;
+      const isCurrent = idx === nextMsIdx;
+      const rDot = document.querySelector(`.summit-rail-dot[data-msidx="${idx}"]`);
+      if (rDot) rDot.classList.toggle('done', done);
+      const pill = document.querySelector(`.summit-ms-pill[data-mspill="${idx}"]`);
+      if (pill) {
+        const wasDone = pill.classList.contains('done');
+        pill.classList.toggle('done', done);
+        pill.classList.toggle('current', !done && isCurrent);
+        const ico = pill.querySelector('.summit-ms-icon');
+        if (ico) ico.textContent = done ? '✓' : (idx === summit.milestones.length - 1 ? '🏆' : (isCurrent ? '🔥' : '🔒'));
+        if (done && !wasDone) {
+          pill.classList.add('just-unlocked');
+          setTimeout(() => pill.classList.remove('just-unlocked'), 1100);
+        }
+      }
+    });
+
     if (ringEl) {
       const ratio = c.totalSec > 0 ? c.remainingSec / c.totalSec : 0;
       ringEl.style.strokeDashoffset = (RING_CIRCUMFERENCE * (1 - Math.max(0, Math.min(1, ratio)))).toFixed(2);
@@ -5082,7 +4858,6 @@
   });
 
   updateAudioButtons();
-  renderPlaylistsList();
   window.addEventListener('hashchange', () => {
     if (window.FORGE_NUTRITION && window.FORGE_NUTRITION.checkIncomingMealShare()) {
       renderNutritionView();
