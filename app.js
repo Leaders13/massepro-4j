@@ -48,6 +48,7 @@
     if (!st.exPrefs) st.exPrefs = {};
     if (!st.variantData) st.variantData = {};
     if (!Array.isArray(st.history)) st.history = [];
+    if (!Array.isArray(st.deletedHistory)) st.deletedHistory = [];
     if (!st.oneRmHistory) st.oneRmHistory = {};
     if (!Array.isArray(st.playlists)) st.playlists = [];
     if (!st.dailyLog) st.dailyLog = {};
@@ -87,13 +88,74 @@
   function deleteHistoryEntry(historyId) {
     const idx = appState.history.findIndex(h => h.id === historyId);
     if (idx === -1) return;
-    const removed = appState.history[idx];
-    appState.history.splice(idx, 1);
+    const [removed] = appState.history.splice(idx, 1);
+    if (removed) {
+      appState.deletedHistory.unshift({ ...removed, deletedAt: Date.now() });
+      appState.deletedHistory = appState.deletedHistory.slice(0, 10);
+    }
     if (removed.planId && appState.completedThisWeek[removed.planId]) {
       const stillExists = appState.history.some(h => h.planId === removed.planId && (Date.now() - (h.timestamp || 0)) < 7 * 86400000);
       if (!stillExists) delete appState.completedThisWeek[removed.planId];
     }
     saveState();
+  }
+
+  function restoreHistoryEntry(historyId) {
+    const idx = appState.deletedHistory.findIndex(h => h.id === historyId);
+    if (idx === -1) return false;
+    const [restored] = appState.deletedHistory.splice(idx, 1);
+    delete restored.deletedAt;
+    appState.history.push(restored);
+    appState.history.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    if (restored.planId && (Date.now() - (restored.timestamp || 0)) < 7 * 86400000) {
+      appState.completedThisWeek[restored.planId] = true;
+    }
+    markTodayActive();
+    saveState();
+    return true;
+  }
+
+  function quickValidateDayWorkout(dayObj) {
+    if (!dayObj || dayObj.type !== 'workout') return;
+    const effDurationMin = getEffectiveDurationMin(dayObj);
+    let setsDone = 0;
+    let volumeKg = 0;
+    dayObj.exercises.forEach(item => {
+      const effSets = getEffectiveSets(item);
+      const pref = getExPref(item.exerciseId, item.restSec);
+      const sets = buildSmartSets(item.exerciseId, pref.variantId, pref.nextSuggestedStart ?? pref.startWeight, effSets, item.reps, pref.mode);
+      sets.forEach(s => {
+        setsDone += 1;
+        const avgReps = parseInt(String(s.targetReps || item.reps || '10'), 10) || 10;
+        volumeKg += Math.round((Number(s.weight) || 0) * avgReps);
+      });
+    });
+    const durationSec = effDurationMin * 60;
+    const strengthKcal = calcStrengthKcal(durationSec, dayObj.metStrength, setsDone);
+    const now = Date.now();
+    const d = new Date(now);
+    const dateStr = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+    const entry = {
+      id: `hist_quick_${now}`,
+      timestamp: now,
+      date: dateStr,
+      planId: dayObj.id,
+      title: `${dayObj.dayName} — ${dayObj.title} (validée)`,
+      durationSec,
+      setsDone,
+      volumeKg,
+      strengthKcal,
+      cardioKcal: 0,
+      totalKcal: strengthKcal,
+      cardioLabel: null,
+      prs: []
+    };
+    appState.history.unshift(entry);
+    appState.history = appState.history.slice(0, 60);
+    appState.completedThisWeek[dayObj.id] = true;
+    markTodayActive();
+    saveState();
+    soundExerciseDone();
   }
 
   function resetTestSessions() {
@@ -1102,6 +1164,11 @@
       soundSetDone,
       soundTimerDone: soundExerciseDone,
       soundTick: soundCountdownTick,
+      mountStudioDemo,
+      clearStudioPlayers: () => {
+        activePlayers.forEach(p => { if (p.timerId) clearInterval(p.timerId); });
+        activePlayers.clear();
+      },
       mainEl,
       headerTitleEl,
       headerSubtitleEl,
@@ -1411,6 +1478,11 @@
     const uncheckDayBtn = document.getElementById('btn-uncheck-day');
     if (uncheckDayBtn) {
       uncheckDayBtn.addEventListener('click', () => {
+        if (uncheckDayBtn.dataset.armed !== '1') {
+          uncheckDayBtn.dataset.armed = '1';
+          uncheckDayBtn.textContent = '⚠️ Retirer la coche ?';
+          return;
+        }
         delete appState.completedThisWeek[dayObj.id];
         saveState();
         renderTodayView();
@@ -1450,6 +1522,14 @@
 
     const startBtn = document.getElementById('btn-start-day-workout');
     if (startBtn) startBtn.addEventListener('click', () => openWarmupView(dayObj.id));
+
+    const quickValBtn = document.getElementById('btn-quick-validate-day');
+    if (quickValBtn) {
+      quickValBtn.addEventListener('click', () => {
+        quickValidateDayWorkout(dayObj);
+        renderTodayView();
+      });
+    }
 
     const restCardioBtn = document.getElementById('btn-start-rest-cardio');
     if (restCardioBtn) restCardioBtn.addEventListener('click', () => startStandaloneCardio('treadmill_incline'));
@@ -1581,10 +1661,17 @@
           </div>
         ` : ''}
 
-        <button id="btn-start-day-workout" type="button" class="btn btn-primary">
-          <span>▶</span>
-          <span>${isDone ? 'Refaire cette séance guidée' : (appState.expressMode ? 'Démarrer en Mode Express (30 min)' : 'Démarrer la séance du jour')}</span>
-        </button>
+        <div class="stack-sm" style="gap:7px;">
+          <button id="btn-start-day-workout" type="button" class="btn btn-primary">
+            <span>▶</span>
+            <span>${isDone ? 'Refaire cette séance guidée' : (appState.expressMode ? 'Démarrer en Mode Express (30 min)' : 'Démarrer la séance du jour')}</span>
+          </button>
+          ${!isDone ? `
+            <button id="btn-quick-validate-day" type="button" class="btn btn-secondary" style="padding:9px; font-size:12px; color:#86efac; border-color:rgba(34,197,94,0.35);">
+              ✓ Déjà faite aujourd’hui (valider en 1 clic)
+            </button>
+          ` : ''}
+        </div>
       </section>
 
       <section class="stack-sm">
@@ -3992,10 +4079,20 @@
     }
     document.getElementById('btn-share-story-card').addEventListener('click', () => openStoryShareModal(historyEntry));
     document.getElementById('btn-summary-home').addEventListener('click', renderTodayView);
-    document.getElementById('btn-summary-undo-test').addEventListener('click', () => {
-      deleteHistoryEntry(historyEntry.id);
-      renderTodayView();
-    });
+    const undoTestBtn = document.getElementById('btn-summary-undo-test');
+    if (undoTestBtn) {
+      undoTestBtn.addEventListener('click', () => {
+        if (undoTestBtn.dataset.armed !== '1') {
+          undoTestBtn.dataset.armed = '1';
+          undoTestBtn.textContent = '⚠️ Cliquer encore pour supprimer (restaurable dans Perf & 1RM)';
+          undoTestBtn.style.borderColor = 'rgba(229,57,53,0.55)';
+          undoTestBtn.style.color = '#fca5a5';
+          return;
+        }
+        deleteHistoryEntry(historyEntry.id);
+        renderTodayView();
+      });
+    }
   }
 
   /* ============================================================
@@ -4223,6 +4320,29 @@
             </div>
           `}
         </section>
+
+        ${appState.deletedHistory.length > 0 ? `
+          <section class="card card-compact stack-sm" style="border-color:rgba(245,158,11,0.38);">
+            <div class="row-between">
+              <div class="eyebrow" style="color:#fbbf24;">🗑️ Corbeille récente (${appState.deletedHistory.length})</div>
+              <button id="btn-empty-trash" type="button" class="text-xs muted" style="font-weight:700;">Vider</button>
+            </div>
+            <div class="text-xs muted">Supprimée par erreur ? Restaure-la en 1 clic :</div>
+            <div class="stack-sm">
+              ${appState.deletedHistory.map(h => `
+                <div class="subpanel row-between" style="gap:8px; padding:8px 10px;">
+                  <div class="min-w-0" style="flex:1;">
+                    <div class="text-xs truncate" style="font-weight:800;">${escapeHtml(h.title)}</div>
+                    <div class="text-xs muted">${h.date} · ${h.totalKcal || 0} kcal</div>
+                  </div>
+                  <button type="button" data-restore-hist="${h.id}" class="btn-ghost" style="width:auto; flex-shrink:0; padding:6px 10px; font-size:11px; color:#86efac; border-color:rgba(34,197,94,0.45);">
+                    ↩️ Restaurer
+                  </button>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+        ` : ''}
       </div>
     `;
 
@@ -4246,10 +4366,33 @@
     });
     document.querySelectorAll('[data-del-hist]').forEach(btn => {
       btn.addEventListener('click', () => {
+        if (btn.dataset.armed !== '1') {
+          btn.dataset.armed = '1';
+          btn.textContent = '⚠️ ?';
+          btn.style.color = '#fca5a5';
+          btn.style.borderColor = 'rgba(229,57,53,0.55)';
+          return;
+        }
         deleteHistoryEntry(btn.dataset.delHist);
         renderStatsView();
       });
     });
+    document.querySelectorAll('[data-restore-hist]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (restoreHistoryEntry(btn.dataset.restoreHist)) {
+          soundSetDone();
+          renderStatsView();
+        }
+      });
+    });
+    const emptyTrashBtn = document.getElementById('btn-empty-trash');
+    if (emptyTrashBtn) {
+      emptyTrashBtn.addEventListener('click', () => {
+        appState.deletedHistory = [];
+        saveState();
+        renderStatsView();
+      });
+    }
     const resetBtn = document.getElementById('btn-reset-week');
     if (resetBtn) resetBtn.addEventListener('click', () => { appState.completedThisWeek = {}; saveState(); renderStatsView(); });
   }

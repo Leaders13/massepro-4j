@@ -36,7 +36,10 @@ window.FORGE_RECOVERY = (() => {
       id: 'wu_shoulders', zone: 'shoulders', kind: 'warmup', bilateral: false, durationSec: 35,
       name: 'Rotations épaules & ouvertures',
       target: 'Épaules · Pectoraux · Omoplates',
-      pose: 'shoulder_circles',
+      img: 'assets/img/rec_wu_shoulders.webp?v=24',
+      primaryMuscles: ['Deltoïdes', 'Pectoraux'],
+      secondaryMuscles: ['Omoplates', 'Coiffe'],
+      phases: ['Fermeture avant', 'Ouverture poitrine'],
       cue: 'Grands cercles contrôlés vers l’arrière (15 s) puis ouvertures bras écartés pour réveiller les pectoraux.',
       breath: 'Respiration fluide et régulière'
     },
@@ -44,7 +47,10 @@ window.FORGE_RECOVERY = (() => {
       id: 'wu_scapula', zone: 'back', kind: 'warmup', bilateral: false, durationSec: 35,
       name: 'Tirages à vide & omoplates',
       target: 'Grand dorsal · Trapèzes · Biceps',
-      pose: 'air_rows',
+      img: 'assets/img/rec_wu_scapula.webp?v=24',
+      primaryMuscles: ['Grand dorsal', 'Rhomboïdes'],
+      secondaryMuscles: ['Deltoïdes post.', 'Trapèzes'],
+      phases: ['Bras relâchés', 'Tirage coudes arrière'],
       cue: 'Buste légèrement penché, tire les coudes en arrière en serrant fort les omoplates 1 seconde à chaque rep.',
       breath: 'Expire en tirant les coudes'
     },
@@ -52,7 +58,10 @@ window.FORGE_RECOVERY = (() => {
       id: 'wu_hips', zone: 'glutes_hams', kind: 'warmup', bilateral: false, durationSec: 35,
       name: 'Cercles de hanches & chevilles',
       target: 'Hanches · Fessiers · Chevilles',
-      pose: 'hip_circles',
+      img: 'assets/img/rec_wu_hips.webp?v=24',
+      primaryMuscles: ['Fléchisseurs hanche', 'Fessiers'],
+      secondaryMuscles: ['Lombaires', 'Gainage'],
+      phases: ['Bascule gauche', 'Rotation droite'],
       cue: 'Mains sur les hanches, fais de grands cercles lents du bassin dans les deux sens puis déroule les chevilles.',
       breath: 'Respiration calme, relâche les lombaires'
     },
@@ -60,7 +69,10 @@ window.FORGE_RECOVERY = (() => {
       id: 'wu_squats', zone: 'quads', kind: 'warmup', bilateral: false, durationSec: 35,
       name: '10 Squats lents au poids du corps',
       target: 'Quadriceps · Genoux · Fessiers',
-      pose: 'bodyweight_squat',
+      img: 'assets/img/rec_wu_squats.webp?v=24',
+      primaryMuscles: ['Quadriceps', 'Fessiers'],
+      secondaryMuscles: ['Mollets', 'Gainage'],
+      phases: ['Debout gainé', 'Descente contrôlée'],
       cue: 'Descends doucement sur 2 secondes, genoux alignés aux pointes de pieds, remonte sans à-coup pour lubrifier les genoux.',
       breath: 'Inspire en descendant · Expire en remontant'
     },
@@ -68,7 +80,10 @@ window.FORGE_RECOVERY = (() => {
       id: 'wu_arms', zone: 'arms', kind: 'warmup', bilateral: false, durationSec: 30,
       name: 'Flexions coudes & poignets',
       target: 'Coudes · Biceps · Triceps · Poignets',
-      pose: 'arm_prep',
+      img: 'assets/img/rec_wu_arms.webp?v=24',
+      primaryMuscles: ['Biceps', 'Avant-bras'],
+      secondaryMuscles: ['Triceps', 'Coudes'],
+      phases: ['Extension basse', 'Flexion coudes'],
       cue: 'Rotations douces des poignets puis flexions/extensions rapides à vide pour chauffer les tendons des coudes.',
       breath: 'Fluide et relâché'
     },
@@ -78,7 +93,10 @@ window.FORGE_RECOVERY = (() => {
       id: 'rec_quads', zone: 'quads', kind: 'recovery', bilateral: true, durationSec: 35,
       name: 'Fente du chevalier (poussée douce)',
       target: 'Quadriceps · Fléchisseurs de hanche',
-      pose: 'knight_lunge',
+      img: 'assets/img/rec_knight_lunge.webp?v=24',
+      primaryMuscles: ['Quadriceps', 'Psoas / Hanche'],
+      secondaryMuscles: ['Fessiers'],
+      phases: ['Position départ', 'Poussée douce bassin'],
       cue: 'Un genou au sol (sur tapis), contracte légèrement le fessier et avance le bassin sans cambrer le bas du dos. Étirement doux à 5/10.',
       breath: 'Inspire 4 s · Expire 6 s en relâchant la hanche'
     },
@@ -86,7 +104,10 @@ window.FORGE_RECOVERY = (() => {
       id: 'rec_glutes', zone: 'glutes_hams', kind: 'recovery', bilateral: true, durationSec: 40,
       name: 'Posture du 4 au sol (Fessiers)',
       target: 'Fessiers · Piriforme · Bas du dos',
-      pose: 'figure_four',
+      img: 'assets/img/rec_figure_four.webp?v=24',
+      primaryMuscles: ['Grand fessier', 'Piriforme'],
+      secondaryMuscles: ['Lombaires'],
+      phases: ['Cheville sur genou', 'Traction douce cuisse'],
       cue: 'Allongé sur le dos, pose une cheville sur le genou opposé et ramène doucement la cuisse vers toi. Zéro douleur dans le genou.',
       breath: 'Inspire 4 s · Expire 6 s pour relâcher le fessier'
     },
@@ -94,7 +115,10 @@ window.FORGE_RECOVERY = (() => {
       id: 'rec_hams', zone: 'glutes_hams', kind: 'recovery', bilateral: true, durationSec: 35,
       name: 'Bascule ischios douce (talon avant)',
       target: 'Ischio-jambiers · Chaîne postérieure',
-      pose: 'hamstring_hinge',
+      img: 'assets/img/rec_hamstring_hinge.webp?v=24',
+      primaryMuscles: ['Ischio-jambiers'],
+      secondaryMuscles: ['Mollets', 'Fessiers'],
+      phases: ['Talon avant droit', 'Bascule dos plat'],
       cue: 'Debout ou assis au bord d’un banc, jambe tendue devant talon au sol, penche le buste DOS PLAT jusqu’à sentir un étirement doux.',
       breath: 'Expire doucement en allongeant la nuque'
     },
@@ -102,7 +126,10 @@ window.FORGE_RECOVERY = (() => {
       id: 'rec_chest', zone: 'chest', kind: 'recovery', bilateral: true, durationSec: 35,
       name: 'Ouverture pectorale au mur',
       target: 'Pectoraux · Deltoïde antérieur',
-      pose: 'wall_pec',
+      img: 'assets/img/rec_wall_pec.webp?v=24',
+      primaryMuscles: ['Pectoraux'],
+      secondaryMuscles: ['Deltoïde antérieur'],
+      phases: ['Appui coude 90°', 'Rotation douce buste'],
       cue: 'Avant-bras posé contre un mur ou montant de porte (coude à 90°), tourne doucement le buste à l’opposé sans forcer sur l’épaule.',
       breath: 'Inspire en ouvrant la cage · Expire lentement'
     },
@@ -110,7 +137,10 @@ window.FORGE_RECOVERY = (() => {
       id: 'rec_back_child', zone: 'back', kind: 'recovery', bilateral: false, durationSec: 45,
       name: 'Posture de l’enfant étirée',
       target: 'Grand dorsal · Lombaires · Épaules',
-      pose: 'child_pose',
+      img: 'assets/img/rec_child_pose.webp?v=24',
+      primaryMuscles: ['Grand dorsal', 'Lombaires'],
+      secondaryMuscles: ['Épaules'],
+      phases: ['À genoux mains avant', 'Étirement complet sol'],
       cue: 'À genoux, fesses vers les talons, avance les mains loin devant au sol et laisse la poitrine fondre doucement vers le tapis.',
       breath: 'Inspire dans les côtes · Expire 6 s à fond'
     },
@@ -118,7 +148,10 @@ window.FORGE_RECOVERY = (() => {
       id: 'rec_back_catcow', zone: 'back', kind: 'recovery', bilateral: false, durationSec: 40,
       name: 'Chat / Vache lent (décompression)',
       target: 'Colonne vertébrale · Lombaires · Dos',
-      pose: 'cat_cow',
+      img: 'assets/img/rec_cat_cow.webp?v=24',
+      primaryMuscles: ['Colonne', 'Lombaires'],
+      secondaryMuscles: ['Abdos', 'Trapèzes'],
+      phases: ['Dos rond (Chat)', 'Dos creux doux (Vache)'],
       cue: 'À quatre pattes, arrondis doucement le dos en expirant puis creuse légèrement en inspirant. Idéal pour débloquer le dos courbaturé.',
       breath: 'Synchronise chaque mouvement sur ta respiration'
     },
@@ -126,7 +159,10 @@ window.FORGE_RECOVERY = (() => {
       id: 'rec_shoulders', zone: 'shoulders', kind: 'recovery', bilateral: true, durationSec: 30,
       name: 'Bras croisé & épaule basse',
       target: 'Deltoïde postérieur · Trapèzes',
-      pose: 'cross_shoulder',
+      img: 'assets/img/rec_cross_shoulder.webp?v=24',
+      primaryMuscles: ['Deltoïde postérieur'],
+      secondaryMuscles: ['Trapèzes'],
+      phases: ['Bras tendu devant', 'Pression douce poitrine'],
       cue: 'Passe un bras devant ta poitrine, maintiens-le doucement avec l’autre avant-bras tout en gardant l’épaule bien basse.',
       breath: 'Relâche la nuque à chaque expiration'
     },
@@ -134,7 +170,10 @@ window.FORGE_RECOVERY = (() => {
       id: 'rec_arms_triceps', zone: 'arms', kind: 'recovery', bilateral: true, durationSec: 30,
       name: 'Relâchement Triceps & Biceps',
       target: 'Triceps · Biceps · Avant-bras',
-      pose: 'arm_stretch',
+      img: 'assets/img/rec_arm_stretch.webp?v=24',
+      primaryMuscles: ['Triceps', 'Biceps'],
+      secondaryMuscles: ['Avant-bras'],
+      phases: ['Triceps nuque (15 s)', 'Biceps paume avant (15 s)'],
       cue: 'Main derrière la nuque (coude vers le ciel) pendant 15 s puis bras tendu devant paume ouverte vers le bas 15 s.',
       breath: 'Respire calmement sans bloquer les épaules'
     },
@@ -142,7 +181,10 @@ window.FORGE_RECOVERY = (() => {
       id: 'rec_calves', zone: 'calves', kind: 'recovery', bilateral: true, durationSec: 35,
       name: 'Étirement mollet en appui mur',
       target: 'Mollets · Tendon d’Achille · Chevilles',
-      pose: 'calf_wall',
+      img: 'assets/img/rec_calf_wall.webp?v=24',
+      primaryMuscles: ['Mollets (Gastrocnémien)'],
+      secondaryMuscles: ['Tendon d’Achille'],
+      phases: ['Appui mur départ', 'Poussée hanches avant'],
       cue: 'Mains contre un mur, une jambe reculée talon plaqué au sol : pousse doucement les hanches vers l’avant. Parfait après le tapis 15 % !',
       breath: 'Inspire 4 s · Expire 6 s talon ancré'
     },
@@ -150,7 +192,10 @@ window.FORGE_RECOVERY = (() => {
       id: 'rec_flush', zone: 'quads', kind: 'recovery', bilateral: false, durationSec: 40,
       name: 'Secousses & mobilisation douce',
       target: 'Circulation sanguine · Drainage courbatures',
-      pose: 'gentle_march',
+      img: 'assets/img/rec_gentle_march.webp?v=24',
+      primaryMuscles: ['Quadriceps', 'Hanches'],
+      secondaryMuscles: ['Mollets', 'Circulation'],
+      phases: ['Montée genou gauche', 'Montée genou droit'],
       cue: 'Marche sur place souplement en balançant les bras et secouant doucement les cuisses pour faire circuler le sang neuf.',
       breath: 'Ample, détendue, zéro tension'
     }
@@ -879,12 +924,10 @@ window.FORGE_RECOVERY = (() => {
             <h2 class="h2">${escapeHtml(step.name)}</h2>
           </div>
 
-          <div class="rec-stage-box">
-            ${renderPoseSvg(step.pose)}
-            <div class="rec-breath-pill">🌬️ ${escapeHtml(step.breath)}</div>
-          </div>
+          <div id="rec-studio-demo-slot"></div>
 
           <div style="text-align:center;">
+            <div class="rec-breath-pill" style="display:inline-block; margin-bottom:8px;">🌬️ ${escapeHtml(step.breath)}</div>
             <div id="rec-player-clock" class="tabular" style="font-size:44px; font-weight:900; line-height:1; letter-spacing:-0.02em;">
               00:${String(player.secLeft).padStart(2, '0')}
             </div>
@@ -917,6 +960,21 @@ window.FORGE_RECOVERY = (() => {
         </section>
       </div>
     `;
+
+    // Mount the real 3D studio 2-phase animated demo player
+    const demoSlot = document.getElementById('rec-studio-demo-slot');
+    if (playerCtx.clearStudioPlayers) playerCtx.clearStudioPlayers();
+    if (demoSlot && playerCtx.mountStudioDemo && step.img) {
+      playerCtx.mountStudioDemo(demoSlot, {
+        img: step.img,
+        machine: `${step.side} · Démo 3D anatomique`,
+        primaryMuscles: step.primaryMuscles || [step.target],
+        secondaryMuscles: step.secondaryMuscles || ['Mobilité'],
+        phases: step.phases || ['Phase 1', 'Phase 2'],
+        tempo: null,
+        alt: step.name
+      });
+    }
 
     document.getElementById('btn-rec-exit').addEventListener('click', () => {
       const cb = player.onExit;
