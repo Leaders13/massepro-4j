@@ -841,9 +841,216 @@ window.FORGE_STORY = (() => {
     refreshPreview();
   }
 
+  async function renderWeeklyStoryCanvas({ recap, appState = {} }) {
+    const W = 1080;
+    const H = 1920;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    const athlete = (appState.profile && appState.profile.name ? appState.profile.name.trim() : '').toUpperCase();
+    const todayTxt = new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase();
+
+    // Base obsidian background + crimson halo
+    const bg = ctx.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, '#0c1018');
+    bg.addColorStop(0.5, '#07090e');
+    bg.addColorStop(1, '#040507');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    const glow = ctx.createRadialGradient(W * 0.78, 380, 40, W * 0.78, 380, 740);
+    glow.addColorStop(0, 'rgba(229, 57, 53, 0.36)');
+    glow.addColorStop(0.6, 'rgba(168, 85, 247, 0.12)');
+    glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+
+    // Header
+    drawForgeMark(ctx, 84, 92, 92);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 46px ${FONT_STACK}`;
+    ctx.fillText('FORGE', 198, 140);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `700 24px ${FONT_STACK}`;
+    ctx.fillText(athlete ? `BILAN HEBDO · ${athlete}` : 'BILAN DE LA SEMAINE', 198, 174);
+
+    // Date pill
+    ctx.font = `800 22px ${FONT_STACK}`;
+    const dpW = Math.max(210, ctx.measureText(todayTxt).width + 48);
+    roundRect(ctx, W - 84 - dpW, 108, dpW, 54, 27);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'center';
+    ctx.fillText(todayTxt, W - 84 - dpW / 2, 142);
+    ctx.textAlign = 'left';
+
+    // Editorial Headline + Grade Badge
+    ctx.fillStyle = '#ff5a57';
+    ctx.font = `900 30px ${FONT_STACK}`;
+    ctx.fillText('●  WEEKLY RECAP  ·  7 DERNIERS JOURS', 84, 330);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 108px ${FONT_STACK}`;
+    ctx.fillText('SEMAINE', 80, 448);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillText('VALIDÉE', 80, 560);
+
+    // Grade badge on right
+    roundRect(ctx, W - 84 - 210, 355, 210, 210, 42);
+    const grGrad = ctx.createLinearGradient(W - 294, 355, W - 84, 565);
+    grGrad.addColorStop(0, 'rgba(229, 57, 53, 0.32)');
+    grGrad.addColorStop(1, 'rgba(168, 85, 247, 0.25)');
+    ctx.fillStyle = grGrad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.72)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 112px ${FONT_STACK}`;
+    ctx.fillText(recap.grade || 'A', W - 84 - 105, 488);
+    ctx.fillStyle = '#fca5a5';
+    ctx.font = `800 22px ${FONT_STACK}`;
+    ctx.fillText('NOTE SEMAINE', W - 84 - 105, 536);
+    ctx.textAlign = 'left';
+
+    // Grade subtitle
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = `700 30px ${FONT_STACK}`;
+    ctx.fillText(recap.gradeLabel || 'Semaine solide 💪', 84, 636);
+
+    roundRect(ctx, 84, 676, 170, 8, 4);
+    ctx.fillStyle = '#ef4444';
+    ctx.fill();
+
+    // Giant Kcal Hero
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 184px ${FONT_STACK}`;
+    const kStr = `${(recap.totalKcal || 0).toLocaleString('fr-FR')}`;
+    ctx.fillText(kStr, 78, 896);
+    ctx.fillStyle = '#ef4444';
+    ctx.font = `900 44px ${FONT_STACK}`;
+    ctx.fillText('KCAL BRÛLÉES SUR 7 JOURS', 84, 956);
+
+    // 2x2 Editorial Grid
+    const volTonnes = recap.totalVolumeKg >= 1000
+      ? `${(recap.totalVolumeKg / 1000).toFixed(1).replace('.', ',')} tonnes`
+      : `${recap.totalVolumeKg || 0} kg`;
+    const tiles = [
+      { lbl: 'SÉANCES VALIDÉES', val: `${recap.donePlanned}/${recap.plannedCount}`, col: '#ffffff' },
+      { lbl: 'VOLUME SOULEVÉ', val: volTonnes, col: '#4ade80' },
+      { lbl: 'TEMPS CUMULÉ', val: `${recap.totalDurationMin || 0} min`, col: '#38bdf8' },
+      { lbl: recap.fastsDone > 0 ? 'JEÛNES VALIDÉS' : 'RECORDS 1RM', val: recap.fastsDone > 0 ? `${recap.fastsDone} jeûne${recap.fastsDone > 1 ? 's' : ''}` : `${recap.totalPrs || 0} PR`, col: '#fde047' }
+    ];
+    const tw = (W - 168 - 28) / 2;
+    const th = 210;
+    tiles.forEach((t, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const tx = 84 + col * (tw + 28);
+      const ty = 1040 + row * (th + 28);
+      roundRect(ctx, tx, ty, tw, th, 32);
+      ctx.fillStyle = 'rgba(255,255,255,0.045)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = `800 24px ${FONT_STACK}`;
+      ctx.fillText(t.lbl, tx + 34, ty + 68);
+      ctx.fillStyle = t.col;
+      ctx.font = `900 62px ${FONT_STACK}`;
+      ctx.fillText(t.val, tx + 34, ty + 154, tw - 68);
+    });
+
+    // Weight evolution pill if available
+    if (recap.weightDeltaKg !== null) {
+      roundRect(ctx, 84, 1528, W - 168, 108, 28);
+      ctx.fillStyle = 'rgba(34, 197, 94, 0.12)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(34, 197, 94, 0.4)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#bbf7d0';
+      ctx.font = `800 28px ${FONT_STACK}`;
+      ctx.fillText('⚖️  ÉVOLUTION POIDS', 120, 1592);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#4ade80';
+      ctx.font = `900 40px ${FONT_STACK}`;
+      ctx.fillText(`${recap.weightDeltaKg > 0 ? '+' : ''}${String(recap.weightDeltaKg).replace('.', ',')} kg`, W - 120, 1596);
+      ctx.textAlign = 'left';
+    }
+
+    // Minimal Pro Footer
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 32px ${FONT_STACK}`;
+    ctx.fillText('FORGE', 84, 1842);
+    ctx.fillStyle = '#64748b';
+    ctx.font = `700 24px ${FONT_STACK}`;
+    ctx.fillText('·  COACH MUSCU, CARDIO & JEÛNE', 206, 1842);
+
+    return canvas;
+  }
+
+  async function openWeeklyStoryModal(recap, ctx) {
+    const { appState, todayIsoKey, demoModalEl, modalExoNameEl, modalExoMachineEl, modalExoBodyEl } = ctx;
+    const canvas = await renderWeeklyStoryCanvas({ recap, appState });
+    const dataUrl = canvas.toDataURL('image/png');
+
+    modalExoNameEl.textContent = 'Bilan de la Semaine · Story HD 🏆';
+    modalExoMachineEl.textContent = 'Format Story 1080 × 1920 prêt pour Insta / WhatsApp';
+    modalExoBodyEl.innerHTML = `
+      <div class="stack-sm">
+        <div style="display:flex; justify-content:center; background:#07090d; border-radius:16px; padding:10px; border:1px solid var(--border);">
+          <img src="${dataUrl}" alt="Bilan Hebdo FORGE" style="width:100%; max-width:255px; aspect-ratio:9/16; border-radius:14px; object-fit:contain; box-shadow:0 14px 36px rgba(0,0,0,0.6);" />
+        </div>
+        <button id="btn-wstory-share" type="button" class="btn btn-primary" style="background:linear-gradient(135deg, #e53935 0%, #c026d3 100%);">
+          📤 Partager mon bilan sur Insta / WhatsApp
+        </button>
+        <button id="btn-wstory-dl" type="button" class="btn btn-secondary">
+          ⬇ Enregistrer le Bilan Hebdo (PNG HD)
+        </button>
+        <div id="wstory-msg" class="coach-banner badge-success hidden" style="text-align:center;"></div>
+      </div>
+    `;
+    demoModalEl.classList.remove('hidden');
+
+    const dl = () => {
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `forge-bilan-semaine-${todayIsoKey()}.png`;
+      a.click();
+      const m = document.getElementById('wstory-msg');
+      if (m) { m.textContent = 'Bilan Hebdo HD enregistré ✓'; m.classList.remove('hidden'); }
+    };
+    document.getElementById('btn-wstory-dl').addEventListener('click', dl);
+    document.getElementById('btn-wstory-share').addEventListener('click', async () => {
+      try {
+        const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+        const file = new File([blob], `forge-bilan-semaine-${todayIsoKey()}.png`, { type: 'image/png' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: 'Mon Bilan de la Semaine FORGE 🏆' });
+          return;
+        }
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
+      dl();
+    });
+  }
+
   return {
     resolveStoryMeta,
     renderStoryCanvas,
-    openStoryShareModal
+    openStoryShareModal,
+    renderWeeklyStoryCanvas,
+    openWeeklyStoryModal
   };
 })();

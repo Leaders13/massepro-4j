@@ -45,6 +45,7 @@
       st.profile.startWeightKg = Number(oldest) || Number(st.profile.weightKg) || 82;
     }
     if (!st.completedThisWeek) st.completedThisWeek = {};
+    if (!st.weekDaySwaps || typeof st.weekDaySwaps !== 'object') st.weekDaySwaps = {};
     if (!st.exPrefs) st.exPrefs = {};
     if (!st.variantData) st.variantData = {};
     if (!Array.isArray(st.history)) st.history = [];
@@ -245,7 +246,51 @@
   }
 
   function getActiveWeekPlan() {
-    return getActiveProgram().days;
+    const base = getActiveProgram().days;
+    const pid = appState.programId;
+    const perm = appState.weekDaySwaps && appState.weekDaySwaps[pid];
+    if (!Array.isArray(perm) || perm.length !== base.length) return base;
+    return base.map((slotDay, i) => {
+      const srcIdx = perm[i];
+      const src = base[srcIdx] || slotDay;
+      return {
+        ...src,
+        dayIndex: slotDay.dayIndex,
+        dayName: slotDay.dayName,
+        shortDay: slotDay.shortDay
+      };
+    });
+  }
+
+  function swapWeekDays(dayIndexA, dayIndexB) {
+    if (dayIndexA === dayIndexB) return;
+    const base = getActiveProgram().days;
+    const pid = appState.programId;
+    const posA = base.findIndex(d => d.dayIndex === dayIndexA);
+    const posB = base.findIndex(d => d.dayIndex === dayIndexB);
+    if (posA === -1 || posB === -1) return;
+    let perm = appState.weekDaySwaps[pid];
+    if (!Array.isArray(perm) || perm.length !== base.length) {
+      perm = base.map((_, i) => i);
+    } else {
+      perm = perm.slice();
+    }
+    const tmp = perm[posA];
+    perm[posA] = perm[posB];
+    perm[posB] = tmp;
+    appState.weekDaySwaps[pid] = perm;
+    saveState();
+  }
+
+  function resetWeekSwaps() {
+    delete appState.weekDaySwaps[appState.programId];
+    saveState();
+  }
+
+  function hasWeekSwaps() {
+    const base = getActiveProgram().days;
+    const perm = appState.weekDaySwaps && appState.weekDaySwaps[appState.programId];
+    return Array.isArray(perm) && perm.length === base.length && perm.some((v, i) => v !== i);
   }
 
   function getActiveGoal() {
@@ -1236,6 +1281,8 @@
      ============================================================ */
   let restPaceDrawerOpen = false;
   let programSwitcherOpen = false;
+  let swapModeOpen = false;
+  let swapSourceDay = null;
 
   function renderTodayView() {
     clearPlayers();
@@ -1247,7 +1294,7 @@
     const todayJsDay = new Date().getDay();
     const prog = getActiveProgram();
     const goal = getActiveGoal();
-    const weekPlan = prog.days;
+    const weekPlan = getActiveWeekPlan();
     const dayObj = weekPlan.find(d => d.dayIndex === selectedDayIndex) || weekPlan[0];
     const isRealToday = dayObj.dayIndex === todayJsDay;
     const workouts = weekPlan.filter(d => d.type === 'workout');
@@ -1365,19 +1412,37 @@
           </div>
         ` : ''}
 
-        <!-- 7-Day Selector Strip -->
-        <div class="day-strip">
-          ${weekPlan.map(d => {
-            const sel = d.dayIndex === selectedDayIndex;
-            const tod = d.dayIndex === todayJsDay;
-            const done = d.type === 'workout' && Boolean(appState.completedThisWeek[d.id]);
-            return `
-              <button type="button" data-day="${d.dayIndex}" class="day-pill ${sel ? 'is-selected' : ''} ${tod ? 'is-today' : ''} ${done ? 'is-done' : ''} ${d.type === 'rest' ? 'is-rest' : ''}">
-                <span>${d.shortDay}</span>
-                <span style="font-size:10px; line-height:1;">${done ? '✓' : d.type === 'rest' ? '·' : '●'}</span>
+        <!-- 7-Day Selector Strip + Décaler un jour -->
+        <div class="stack-sm" style="gap:6px;">
+          <div class="day-strip">
+            ${weekPlan.map(d => {
+              const sel = d.dayIndex === selectedDayIndex;
+              const tod = d.dayIndex === todayJsDay;
+              const done = d.type === 'workout' && Boolean(appState.completedThisWeek[d.id]);
+              const isSwapSrc = swapModeOpen && swapSourceDay === d.dayIndex;
+              return `
+                <button type="button" data-day="${d.dayIndex}" class="day-pill ${sel ? 'is-selected' : ''} ${tod ? 'is-today' : ''} ${done ? 'is-done' : ''} ${d.type === 'rest' ? 'is-rest' : ''} ${isSwapSrc ? 'swap-source' : ''}">
+                  <span>${d.shortDay}</span>
+                  <span style="font-size:10px; line-height:1;">${done ? '✓' : d.type === 'rest' ? '·' : '●'}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+          <div class="row-between" style="padding:0 2px; gap:6px;">
+            <span class="text-xs muted" style="font-size:11px;">
+              ${swapModeOpen
+                ? (swapSourceDay === null
+                    ? '🔀 Touche le <strong>1er jour</strong> à déplacer…'
+                    : '🔀 Touche maintenant le <strong>2e jour</strong> pour échanger !')
+                : (hasWeekSwaps() ? '📅 Planning de la semaine décalé' : 'Planning de la semaine')}
+            </span>
+            <div style="display:flex; gap:5px; flex-shrink:0;">
+              ${hasWeekSwaps() ? `<button id="btn-reset-day-swaps" type="button" class="btn-ghost muted" style="padding:3px 7px; font-size:10.5px;">↺ Normal</button>` : ''}
+              <button id="btn-toggle-day-swap" type="button" class="chip ${swapModeOpen ? 'active' : ''}" style="padding:3px 8px; font-size:10.5px;">
+                ${swapModeOpen ? 'Annuler' : '🔀 Décaler'}
               </button>
-            `;
-          }).join('')}
+            </div>
+          </div>
         </div>
 
         ${dayObj.type === 'workout'
@@ -1470,6 +1535,8 @@
       btn.addEventListener('click', () => {
         if (PROGRAMS[btn.dataset.pickProg]) {
           appState.programId = btn.dataset.pickProg;
+          swapModeOpen = false;
+          swapSourceDay = null;
           saveState();
           soundSetDone();
           renderTodayView();
@@ -1480,9 +1547,57 @@
     const wgBtn = document.getElementById('btn-today-weight-goal');
     if (wgBtn) wgBtn.addEventListener('click', renderProfileView);
 
+    const toggleSwapBtn = document.getElementById('btn-toggle-day-swap');
+    if (toggleSwapBtn) {
+      toggleSwapBtn.addEventListener('click', () => {
+        swapModeOpen = !swapModeOpen;
+        swapSourceDay = null;
+        renderTodayView();
+      });
+    }
+    const resetSwapBtn = document.getElementById('btn-reset-day-swaps');
+    if (resetSwapBtn) {
+      resetSwapBtn.addEventListener('click', () => {
+        resetWeekSwaps();
+        swapModeOpen = false;
+        swapSourceDay = null;
+        soundSetDone();
+        renderTodayView();
+      });
+    }
+
     document.querySelectorAll('.day-pill').forEach(btn => {
-      btn.addEventListener('click', () => { selectedDayIndex = Number(btn.dataset.day); renderTodayView(); });
+      btn.addEventListener('click', () => {
+        const clickedDay = Number(btn.dataset.day);
+        if (swapModeOpen) {
+          if (swapSourceDay === null) {
+            swapSourceDay = clickedDay;
+            renderTodayView();
+          } else {
+            if (swapSourceDay !== clickedDay) {
+              swapWeekDays(swapSourceDay, clickedDay);
+              selectedDayIndex = clickedDay;
+              soundSetDone();
+            }
+            swapModeOpen = false;
+            swapSourceDay = null;
+            renderTodayView();
+          }
+          return;
+        }
+        selectedDayIndex = clickedDay;
+        renderTodayView();
+      });
     });
+
+    if (window.FORGE_EXTRAS) {
+      window.FORGE_EXTRAS.bindWeekendBonusEvents({
+        appState,
+        EXERCISES,
+        rerenderToday: () => renderTodayView(),
+        startCustomWorkout: (customPlan) => startWorkoutSession(customPlan.id, customPlan)
+      });
+    }
 
     const uncheckDayBtn = document.getElementById('btn-uncheck-day');
     if (uncheckDayBtn) {
@@ -1762,6 +1877,10 @@
         </div>
       </section>
 
+      ${window.FORGE_EXTRAS
+        ? window.FORGE_EXTRAS.renderWeekendBonusCard(appState, EXERCISES, getExPref)
+        : ''}
+
       <section class="card stack-md" style="border-color:rgba(229,57,53,0.35);">
         <div class="row-between">
           <div>
@@ -2000,8 +2119,8 @@
   /* ============================================================
      10. ACTIVE GUIDED WORKOUT SESSION (+ MACHINE SETUP NOTES!)
      ============================================================ */
-  function startWorkoutSession(workoutId) {
-    const plan = getActiveWeekPlan().find(d => d.id === workoutId);
+  function startWorkoutSession(workoutId, customPlan = null) {
+    const plan = customPlan || getActiveWeekPlan().find(d => d.id === workoutId);
     if (!plan) return;
     ensureAudio();
     requestWakeLock();
@@ -2150,7 +2269,8 @@
       <div class="view-enter stack-md">
         <div class="row-between">
           <button id="btn-quit-workout" type="button" class="btn-ghost muted">✕ Quitter</button>
-          <div style="display:flex; align-items:center; gap:8px;">
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+            ${window.FORGE_EXTRAS ? window.FORGE_EXTRAS.renderLiveHrPillHtml(appState.profile.age) : ''}
             <span class="text-xs muted tabular" style="font-weight:800;">${progressPct}%</span>
             <span id="workout-elapsed" class="badge tabular">${formatClock(elapsedSec)}</span>
           </div>
@@ -3227,8 +3347,11 @@
 
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
-        <div class="row-between" style="gap:6px;">
-          <span class="badge badge-primary">Cardio en cours 🔥</span>
+        <div class="row-between" style="gap:6px; flex-wrap:wrap;">
+          <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+            <span class="badge badge-primary">Cardio en cours 🔥</span>
+            ${window.FORGE_EXTRAS ? window.FORGE_EXTRAS.renderLiveHrPillHtml(appState.profile.age) : ''}
+          </div>
           <button id="btn-toggle-hide-time" type="button" class="chip ${c.hideTime ? 'active' : ''}" style="padding:5px 10px; font-size:11px;">
             ${c.hideTime ? '🙈 Chrono masqué (zen)' : '👁️ Cacher le chrono'}
           </button>
@@ -3912,7 +4035,9 @@
       });
 
       strengthKcal = calcStrengthKcal(strengthDurationSec, session.plan.metStrength, setsDone);
-      appState.completedThisWeek[session.plan.id] = Date.now();
+      if (!session.plan.isBonus) {
+        appState.completedThisWeek[session.plan.id] = Date.now();
+      }
     }
 
     const cardioKcal = cardioResult ? cardioResult.kcal : 0;
@@ -4229,6 +4354,8 @@
 
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
+        ${window.FORGE_EXTRAS ? window.FORGE_EXTRAS.renderWeeklyRecapCard(appState, getActiveWeekPlan()) : ''}
+
         <section class="grid-3">
           <div class="card card-compact"><div class="text-xs muted">Semaine</div><div class="tabular" style="font-size:20px; font-weight:900; margin-top:3px;">${doneThisWeek}/${weekWorkouts.length}</div></div>
           <div class="card card-compact"><div class="text-xs muted">Séances</div><div class="tabular" style="font-size:20px; font-weight:900; margin-top:3px;">${appState.history.length}</div></div>
@@ -4400,6 +4527,20 @@
         appState.deletedHistory = [];
         saveState();
         renderStatsView();
+      });
+    }
+    const weeklyStoryBtn = document.getElementById('btn-share-weekly-story');
+    if (weeklyStoryBtn && window.FORGE_EXTRAS && window.FORGE_STORY) {
+      weeklyStoryBtn.addEventListener('click', () => {
+        const recap = window.FORGE_EXTRAS.computeWeeklyRecap(appState, getActiveWeekPlan());
+        window.FORGE_STORY.openWeeklyStoryModal(recap, {
+          appState,
+          todayIsoKey,
+          demoModalEl,
+          modalExoNameEl,
+          modalExoMachineEl,
+          modalExoBodyEl
+        });
       });
     }
     const resetBtn = document.getElementById('btn-reset-week');
@@ -4598,6 +4739,9 @@
           ` : `<div class="text-xs muted">Note ton tour de taille 1 fois/semaine : même quand la balance stagne, le ventre fond !</div>`}
         </section>
 
+        <!-- Private Before / After Photo Vault (IndexedDB) -->
+        <div id="profile-ba-vault-slot"></div>
+
         <!-- Weekly Calendar Reminder (.ics) -->
         <section class="card card-compact stack-sm">
           <div class="row-between">
@@ -4642,6 +4786,10 @@
         </section>
       </div>
     `;
+
+    if (window.FORGE_EXTRAS) {
+      window.FORGE_EXTRAS.mountBeforeAfterVault(document.getElementById('profile-ba-vault-slot'), appState);
+    }
 
     document.querySelectorAll('[data-prof-goal]').forEach(btn => {
       btn.addEventListener('click', () => {

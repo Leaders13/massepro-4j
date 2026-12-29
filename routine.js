@@ -825,6 +825,11 @@ window.FORGE_ROUTINE = (() => {
           </div>
         </section>
 
+        <!-- 2a. PONT MONTRE / GARMIN (FC BLUETOOTH LIVE + SAISIE 2 s) -->
+        ${window.FORGE_EXTRAS
+          ? window.FORGE_EXTRAS.renderWatchSyncCard(ctx.appState, todayIso)
+          : ''}
+
         <!-- 2b. SOS COURBATURES & MOBILITÉ CIBLÉE -->
         ${window.FORGE_RECOVERY
           ? window.FORGE_RECOVERY.renderRoutineRecoveryCard(
@@ -1309,6 +1314,16 @@ window.FORGE_ROUTINE = (() => {
         renderRoutineView(ctx);
       });
     });
+
+    // Pont Montre / Garmin
+    if (window.FORGE_EXTRAS) {
+      window.FORGE_EXTRAS.bindWatchSyncEvents({
+        appState: ctx.appState,
+        saveState: ctx.saveState,
+        markTodayActive: ctx.markTodayActive,
+        rerenderRoutine: () => renderRoutineView(ctx)
+      }, todayIso);
+    }
 
     // SOS Courbatures & Mobilité
     if (window.FORGE_RECOVERY) {
