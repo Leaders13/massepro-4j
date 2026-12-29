@@ -825,6 +825,18 @@ window.FORGE_ROUTINE = (() => {
           </div>
         </section>
 
+        <!-- 2b. SOS COURBATURES & MOBILITÉ CIBLÉE -->
+        ${window.FORGE_RECOVERY
+          ? window.FORGE_RECOVERY.renderRoutineRecoveryCard(
+              ctx.appState,
+              todayIso,
+              waterMl,
+              waterGoalMl,
+              ctx.getActiveWeekPlan ? ctx.getActiveWeekPlan() : [],
+              ctx.EXERCISES || {}
+            )
+          : ''}
+
         <!-- 3. SÉANCES EXPRESS & CHRONO HIIT / TABATA -->
         <section class="card card-compact stack-sm">
           <div class="row-between">
@@ -1297,6 +1309,20 @@ window.FORGE_ROUTINE = (() => {
         renderRoutineView(ctx);
       });
     });
+
+    // SOS Courbatures & Mobilité
+    if (window.FORGE_RECOVERY) {
+      window.FORGE_RECOVERY.bindRoutineRecoveryEvents({
+        appState: ctx.appState,
+        saveState: ctx.saveState,
+        markTodayActive: ctx.markTodayActive,
+        rerenderRoutine: () => renderRoutineView(ctx),
+        startGuidedRecovery: (mode, zones, returnTab) => {
+          stopTimers();
+          if (ctx.startGuidedRecovery) ctx.startGuidedRecovery(mode, zones, returnTab);
+        }
+      }, todayIso);
+    }
 
     // Open 3D Catalog from Routine
     const openCatBtn = document.getElementById('btn-open-catalog-from-routine');

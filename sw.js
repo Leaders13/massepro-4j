@@ -1,14 +1,15 @@
-const CACHE_NAME = 'forge-pwa-v22';
+const CACHE_NAME = 'forge-pwa-v23';
 const CORE_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=22',
-  './data/program.js?v=22',
-  './data/meals.js?v=22',
-  './nutrition.js?v=22',
-  './routine.js?v=22',
-  './summit3d.js?v=22',
-  './app.js?v=22',
+  './styles.css?v=23',
+  './data/program.js?v=23',
+  './data/meals.js?v=23',
+  './nutrition.js?v=23',
+  './recovery.js?v=23',
+  './routine.js?v=23',
+  './summit3d.js?v=23',
+  './app.js?v=23',
   './manifest.webmanifest?v=8',
   './assets/icons/icon-192.png?v=8',
   './assets/icons/icon-512.png?v=8'

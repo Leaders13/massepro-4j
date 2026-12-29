@@ -56,6 +56,7 @@
     if (typeof st.reminderHour !== 'string') st.reminderHour = '18:00';
     if (window.FORGE_NUTRITION) window.FORGE_NUTRITION.ensureNutritionState(st);
     if (window.FORGE_ROUTINE) window.FORGE_ROUTINE.ensureRoutineState(st);
+    if (window.FORGE_RECOVERY) window.FORGE_RECOVERY.ensureRecoveryState(st);
     return st;
   }
 
@@ -888,6 +889,7 @@
   function clearPlayers() {
     activePlayers.forEach(p => { if (p.timerId) clearInterval(p.timerId); });
     activePlayers.clear();
+    if (window.FORGE_RECOVERY) window.FORGE_RECOVERY.stopPlayer();
   }
 
   function mountStudioDemo(containerEl, { img, machine, primaryMuscles, secondaryMuscles, phases, tempo = '2-1-1', alt = '' }) {
@@ -1061,6 +1063,52 @@
     }
   }
 
+  function startGuidedRecovery(mode, zones, returnTarget = 'routine', customOpts = {}) {
+    if (!window.FORGE_RECOVERY) return;
+    clearPlayers();
+    if (window.FORGE_ROUTINE) window.FORGE_ROUTINE.stopTimers();
+    if (window.FORGE_NUTRITION) window.FORGE_NUTRITION.stopBarcodeCamera();
+    ensureAudio();
+    requestWakeLock();
+    currentView = 'recovery_active';
+
+    const goBack = () => {
+      releaseWakeLock();
+      if (typeof customOpts.onExit === 'function') return customOpts.onExit();
+      if (returnTarget === 'today') renderTodayView();
+      else renderRoutineView();
+    };
+    const onDone = () => {
+      releaseWakeLock();
+      if (typeof customOpts.onComplete === 'function') return customOpts.onComplete();
+      if (returnTarget === 'today') renderTodayView();
+      else renderRoutineView();
+    };
+
+    window.FORGE_RECOVERY.startPlayer({
+      mode,
+      zones,
+      title: customOpts.title,
+      subtitle: customOpts.subtitle,
+      tab: returnTarget === 'today' ? 'today' : 'routine',
+      onExit: goBack,
+      onComplete: onDone
+    }, {
+      appState,
+      saveState,
+      todayIsoKey,
+      markTodayActive,
+      speakFr,
+      soundSetDone,
+      soundTimerDone: soundExerciseDone,
+      soundTick: soundCountdownTick,
+      mainEl,
+      headerTitleEl,
+      headerSubtitleEl,
+      setNavState
+    });
+  }
+
   function renderRoutineView() {
     clearPlayers();
     releaseWakeLock();
@@ -1072,11 +1120,14 @@
         appState,
         saveState,
         getActiveGoal,
+        getActiveWeekPlan,
+        EXERCISES,
         todayIsoKey,
         getTodayDailyLog,
         markTodayActive,
         startStandaloneCardio,
         startAbsCircuit,
+        startGuidedRecovery,
         renderCatalogView,
         soundSetDone,
         soundTimerDone: soundExerciseDone,
@@ -1091,7 +1142,7 @@
 
   document.querySelectorAll('.nav-btn').forEach(btn => {
     btn.addEventListener('click', () => {
-      if (currentView === 'workout' || currentView === 'cardio_active' || currentView === 'abs_active' || currentView === 'warmup') return;
+      if (currentView === 'workout' || currentView === 'cardio_active' || currentView === 'abs_active' || currentView === 'warmup' || currentView === 'recovery_active') return;
       if (window.FORGE_NUTRITION) window.FORGE_NUTRITION.stopBarcodeCamera();
       if (window.FORGE_ROUTINE) window.FORGE_ROUTINE.stopTimers();
       currentTab = btn.dataset.tab;
@@ -1406,6 +1457,18 @@
     const restAbsBtn = document.getElementById('btn-start-rest-abs');
     if (restAbsBtn) restAbsBtn.addEventListener('click', () => startAbsCircuit(true));
 
+    const restMobBtn = document.getElementById('btn-start-rest-mobility');
+    if (restMobBtn) {
+      restMobBtn.addEventListener('click', () => {
+        const rec = window.FORGE_RECOVERY ? window.FORGE_RECOVERY.ensureRecoveryState(appState) : null;
+        const zones = rec && rec.soreZones.length ? rec.soreZones.slice() : ['quads', 'glutes_hams', 'back'];
+        startGuidedRecovery('recovery', zones, 'today', { title: 'Mobilité Douce · Repos' });
+      });
+    }
+
+    const soreManageBtn = document.getElementById('btn-today-soreness-manage');
+    if (soreManageBtn) soreManageBtn.addEventListener('click', () => renderRoutineView());
+
     document.querySelectorAll('.today-demo-btn').forEach(btn => {
       btn.addEventListener('click', () => openDemoModal(btn.dataset.exId, btn.dataset.varId));
     });
@@ -1442,6 +1505,9 @@
     const totalSets = dayObj.exercises.reduce((s, e) => s + getEffectiveSets(e), 0);
     const estStrengthKcal = calcStrengthKcal(effDuration * 60, dayObj.metStrength, totalSets);
     const curPace = REST_PACES[appState.restPace] || REST_PACES.balanced;
+    const soreAdvice = window.FORGE_RECOVERY
+      ? window.FORGE_RECOVERY.getWorkoutSorenessAdvice(appState, dayObj, EXERCISES)
+      : null;
 
     return `
       <section class="card stack-md">
@@ -1468,6 +1534,16 @@
         <div class="coach-banner badge-primary" style="font-size:12px;">
           ${getDailyMotivation(dayObj)}
         </div>
+
+        ${soreAdvice ? `
+          <div class="soreness-banner ${soreAdvice.level === 'moderate' ? 'is-moderate' : soreAdvice.level === 'mild' ? 'is-mild' : ''} stack-sm" style="gap:5px;">
+            <div class="row-between" style="gap:6px;">
+              <span class="text-xs" style="font-weight:900;">${escapeHtml(soreAdvice.title)}</span>
+              <button id="btn-today-soreness-manage" type="button" class="btn-ghost" style="width:auto; flex-shrink:0; padding:3px 8px; font-size:10.5px;">🩹 Gérer</button>
+            </div>
+            <div class="text-xs" style="line-height:1.35; opacity:0.92;">${escapeHtml(soreAdvice.text)}</div>
+          </div>
+        ` : ''}
 
         <div class="grid-3">
           <div class="subpanel" style="padding:9px 10px;">
@@ -1629,6 +1705,22 @@
           ▶ Lancer Abdos Express (5 min animé)
         </button>
       </section>
+
+      <section class="card stack-md" style="border-color:rgba(56,189,248,0.4);">
+        <div class="row-between">
+          <div>
+            <span class="eyebrow" style="color:#38bdf8;">Anti-Courbatures & Récupération 🧘</span>
+            <h3 class="h3" style="margin-top:4px;">Mobilité Douce · 4 min</h3>
+          </div>
+          <span class="badge" style="color:#7dd3fc;">Guidé + Voix</span>
+        </div>
+        <div class="text-xs muted" style="line-height:1.45;">
+          Parfait le lendemain d’une grosse séance : relance la circulation sanguine sans forcer sur les fibres pour faire passer les courbatures plus vite.
+        </div>
+        <button id="btn-start-rest-mobility" type="button" class="btn btn-secondary" style="border-color:rgba(56,189,248,0.45); color:#e0f2fe;">
+          🧘 Lancer la mobilité douce anti-courbatures
+        </button>
+      </section>
     `;
   }
 
@@ -1648,21 +1740,31 @@
     const pref = getExPref(firstItem.exerciseId, firstItem.restSec);
     const workStart = pref.nextSuggestedStart ?? pref.startWeight;
     const rampSets = computeWarmupSets(ex.id, pref.variantId, workStart);
-    const isUpper = plan.id.startsWith('haut');
+    const planZones = window.FORGE_RECOVERY
+      ? window.FORGE_RECOVERY.detectPlanZones(plan, EXERCISES)
+      : (plan.id.startsWith('haut') ? ['chest', 'back', 'shoulders'] : ['quads', 'glutes_hams']);
+    const hasUpper = planZones.some(z => ['chest', 'back', 'shoulders', 'arms'].includes(z));
+    const hasLower = planZones.some(z => ['quads', 'glutes_hams', 'calves'].includes(z));
 
-    const mobilitySteps = isUpper
+    const mobilitySteps = (hasUpper && hasLower)
       ? [
-          { title: 'Rotations épaules & coudes (30 s)', note: 'Cercles amples vers l’avant puis l’arrière, omoplates mobiles' },
-          { title: 'Ouvertures pectoraux & tirages légers (30 s)', note: 'Réveille les rotateurs et la cage thoracique' }
+          { title: 'Rotations épaules & omoplates (35 s)', note: 'Cercles amples + ouvertures pectoraux pour préparer le haut' },
+          { title: 'Hanches + 10 squats lents PDC (35 s)', note: 'Cercles de bassin puis squats contrôlés pour lubrifier les genoux' }
         ]
-      : [
-          { title: 'Mobilité hanches & chevilles (30 s)', note: 'Cercles de bassin + flexions de chevilles en appui' },
-          { title: '10 squats au poids du corps (30 s)', note: 'Descente lente et contrôlée pour lubrifier les genoux' }
-        ];
+      : hasUpper
+        ? [
+            { title: 'Rotations épaules & coudes (35 s)', note: 'Cercles amples vers l’avant puis l’arrière, omoplates mobiles' },
+            { title: 'Ouvertures pectoraux & tirages à vide (35 s)', note: 'Réveille les rotateurs et la cage thoracique avant de charger' }
+          ]
+        : [
+            { title: 'Mobilité hanches & chevilles (35 s)', note: 'Cercles de bassin + flexions de chevilles en appui' },
+            { title: '10 squats au poids du corps (35 s)', note: 'Descente lente et contrôlée pour lubrifier genoux & hanches' }
+          ];
 
     warmupState = {
       workoutId,
       plan,
+      planZones,
       ex,
       pref,
       workStart,
@@ -1680,8 +1782,11 @@
 
   function renderWarmupView() {
     if (!warmupState) return renderTodayView();
-    const { plan, ex, pref, workStart, checks, mobilitySteps, rampSets } = warmupState;
+    const { plan, planZones, ex, pref, workStart, checks, mobilitySteps, rampSets } = warmupState;
     const allChecked = checks.every(Boolean);
+    const soreAdvice = window.FORGE_RECOVERY
+      ? window.FORGE_RECOVERY.getWorkoutSorenessAdvice(appState, plan, EXERCISES)
+      : null;
 
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
@@ -1692,15 +1797,27 @@
 
         <section class="card stack-md">
           <div>
-            <span class="badge badge-warning">Sécurité articulaire · 3 min</span>
+            <span class="badge badge-warning">Anti-courbatures & sécurité · 2–3 min</span>
             <h2 class="h2" style="margin-top:8px;">Échauffement avant ${ex.name}</h2>
             <p class="text-xs muted" style="margin:4px 0 0;">
               Calculé automatiquement pour ta charge de départ (<strong>${workStart} kg</strong> · ${pref.variant.label}).
             </p>
           </div>
 
+          ${soreAdvice ? `
+            <div class="soreness-banner ${soreAdvice.level === 'moderate' ? 'is-moderate' : soreAdvice.level === 'mild' ? 'is-mild' : ''} stack-sm" style="gap:4px;">
+              <div class="text-xs" style="font-weight:900;">${escapeHtml(soreAdvice.title)}</div>
+              <div class="text-xs" style="line-height:1.35; opacity:0.92;">${escapeHtml(soreAdvice.text)}</div>
+            </div>
+          ` : ''}
+
           <div class="stack-sm">
-            <span class="eyebrow">1. Mobilité articulaire</span>
+            <div class="row-between">
+              <span class="eyebrow">1. Mobilité articulaire</span>
+              <button id="btn-warmup-guided-mob" type="button" class="chip active" style="padding:4px 9px; font-size:10.5px;">
+                ▶ Chrono guidé 2 min
+              </button>
+            </div>
             ${mobilitySteps.map((m, idx) => `
               <button type="button" data-wchk="${idx}" class="warmup-row ${checks[idx] ? 'checked' : ''}">
                 <div class="min-w-0">
@@ -1742,6 +1859,37 @@
     document.getElementById('btn-warmup-back').addEventListener('click', () => { warmupState = null; renderTodayView(); });
     document.getElementById('btn-warmup-skip').addEventListener('click', () => { const id = warmupState.workoutId; warmupState = null; startWorkoutSession(id); });
     document.getElementById('btn-warmup-go').addEventListener('click', () => { const id = warmupState.workoutId; warmupState = null; startWorkoutSession(id); });
+
+    const guidedMobBtn = document.getElementById('btn-warmup-guided-mob');
+    if (guidedMobBtn) {
+      guidedMobBtn.addEventListener('click', () => {
+        const savedWarmup = warmupState;
+        startGuidedRecovery('warmup', planZones, 'today', {
+          title: 'Échauffement 2 min',
+          subtitle: `${plan.title} · Prévention courbatures`,
+          onExit: () => {
+            warmupState = savedWarmup;
+            currentView = 'warmup';
+            setNavState('today', false);
+            headerTitleEl.textContent = 'Échauffement Express';
+            headerSubtitleEl.textContent = `${plan.title} · ~3 min`;
+            renderWarmupView();
+          },
+          onComplete: () => {
+            warmupState = savedWarmup;
+            if (warmupState) {
+              warmupState.checks[0] = true;
+              warmupState.checks[1] = true;
+            }
+            currentView = 'warmup';
+            setNavState('today', false);
+            headerTitleEl.textContent = 'Échauffement Express';
+            headerSubtitleEl.textContent = `${plan.title} · ~3 min`;
+            renderWarmupView();
+          }
+        });
+      });
+    }
 
     document.querySelectorAll('.warmup-row').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -2670,6 +2818,9 @@
               <span>${isAbs ? '💪' : '🔥'}</span>
               <span>${isAbs ? `OUI, lancer Abdos Express ! (5 min · +${estBonusKcal} kcal)` : `OUI, let’s go ! (${finisherSelection.durationMin} min · +${estBonusKcal} kcal)`}</span>
             </button>
+            <button id="btn-finisher-cooldown" type="button" class="btn btn-secondary" style="border-color:rgba(56,189,248,0.45); color:#bae6fd;">
+              🧘 Retour au calme anti-courbatures (3 min)
+            </button>
             <button id="btn-finisher-no" type="button" class="btn btn-secondary">
               Non, j’ai tout donné (Terminer la séance)
             </button>
@@ -2713,6 +2864,25 @@
       if (isAbs) startAbsCircuit(false);
       else startCardioSession(false);
     });
+    const cooldownBtn = document.getElementById('btn-finisher-cooldown');
+    if (cooldownBtn) {
+      cooldownBtn.addEventListener('click', () => {
+        const zones = (activeWorkout && activeWorkout.plan && window.FORGE_RECOVERY)
+          ? window.FORGE_RECOVERY.detectPlanZones(activeWorkout.plan, EXERCISES)
+          : ['quads', 'back'];
+        startGuidedRecovery('cooldown', zones, 'today', {
+          title: 'Retour au Calme · 3 min',
+          subtitle: activeWorkout && activeWorkout.plan ? `Ciblé ${activeWorkout.plan.title}` : 'Anti-courbatures post-séance',
+          onExit: () => finishAllAndShowSummary(null),
+          onComplete: () => finishAllAndShowSummary({
+            cardioId: 'cooldown_mobility',
+            label: '🧘 Retour au calme anti-courbatures validé (3 min)',
+            durationSec: 180,
+            kcal: 15
+          })
+        });
+      });
+    }
     document.getElementById('btn-finisher-no').addEventListener('click', () => finishAllAndShowSummary(null));
   }
 
@@ -3784,6 +3954,21 @@
           </section>
         ` : ''}
 
+        ${(!cardioResult || cardioResult.cardioId !== 'cooldown_mobility') ? `
+          <section class="card card-compact stack-sm" style="border-color:rgba(56,189,248,0.4); background:linear-gradient(180deg, rgba(56,189,248,0.08), var(--bg-elevated));">
+            <div class="row-between">
+              <div class="eyebrow" style="color:#38bdf8;">🧘 Anti-courbatures · 3 min</div>
+              <span class="badge" style="color:#7dd3fc;">Optionnel</span>
+            </div>
+            <div class="text-xs muted" style="line-height:1.4;">
+              Fais redescendre le rythme et relâche les muscles travaillés aujourd’hui pour limiter les grosses courbatures demain.
+            </div>
+            <button id="btn-summary-cooldown" type="button" class="btn btn-secondary" style="border-color:rgba(56,189,248,0.45); color:#e0f2fe;">
+              🧘 Lancer le retour au calme ciblé (3 min)
+            </button>
+          </section>
+        ` : ''}
+
         <div class="stack-sm">
           <button id="btn-summary-home" type="button" class="btn btn-primary">Retour à Aujourd’hui</button>
           <button id="btn-summary-undo-test" type="button" class="btn btn-secondary muted" style="padding:10px; font-size:12px;">
@@ -3793,6 +3978,18 @@
       </div>
     `;
 
+    const summaryCooldownBtn = document.getElementById('btn-summary-cooldown');
+    if (summaryCooldownBtn) {
+      summaryCooldownBtn.addEventListener('click', () => {
+        const zones = (session && session.plan && window.FORGE_RECOVERY)
+          ? window.FORGE_RECOVERY.detectPlanZones(session.plan, EXERCISES)
+          : ['quads', 'calves', 'back'];
+        startGuidedRecovery('cooldown', zones, 'today', {
+          title: 'Retour au Calme · 3 min',
+          subtitle: session && session.plan ? `Ciblé ${session.plan.title}` : 'Jambes & mollets post-tapis'
+        });
+      });
+    }
     document.getElementById('btn-share-story-card').addEventListener('click', () => openStoryShareModal(historyEntry));
     document.getElementById('btn-summary-home').addEventListener('click', renderTodayView);
     document.getElementById('btn-summary-undo-test').addEventListener('click', () => {

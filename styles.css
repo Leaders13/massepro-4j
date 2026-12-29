@@ -2118,3 +2118,91 @@ body.in-session.has-mini-bar .mini-music-bar {
   border-color: rgba(34, 197, 94, 0.55) !important;
   background: linear-gradient(180deg, rgba(34, 197, 94, 0.1), var(--bg-elevated)) !important;
 }
+
+/* ============================================================
+   SOS COURBATURES & MOBILITÉ GUIDÉE (v23)
+   ============================================================ */
+.rec-sos-card {
+  border-color: rgba(244, 63, 94, 0.35) !important;
+  background: linear-gradient(180deg, rgba(244, 63, 94, 0.06), var(--bg-elevated)) !important;
+}
+.rec-stage-box {
+  position: relative;
+  border-radius: 14px;
+  padding: 12px 10px 10px;
+  background: radial-gradient(circle at 50% 35%, rgba(56, 189, 248, 0.12), rgba(11, 13, 16, 0.92));
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.rec-pose-svg {
+  width: 100%;
+  max-width: 240px;
+  height: auto;
+  display: block;
+}
+.rec-breath-pill {
+  font-size: 11px;
+  font-weight: 800;
+  color: #bae6fd;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  animation: recBreathGlow 6s ease-in-out infinite;
+}
+.rec-anim-breathe {
+  transform-origin: 110px 95px;
+  animation: recBreatheMove 4.5s ease-in-out infinite;
+}
+.rec-anim-sway {
+  transform-origin: 110px 115px;
+  animation: recSwayMove 3.8s ease-in-out infinite;
+}
+.rec-pulse-dot {
+  animation: recDotPulse 2.2s ease-in-out infinite;
+}
+@keyframes recBreatheMove {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50% { transform: translateY(-2.5px) scaleY(1.025); }
+}
+@keyframes recSwayMove {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(4px); }
+}
+@keyframes recDotPulse {
+  0%, 100% { opacity: 0.18; }
+  50% { opacity: 0.48; }
+}
+@keyframes recBreathGlow {
+  0%, 100% { opacity: 0.82; transform: scale(0.98); }
+  50% { opacity: 1; transform: scale(1.02); }
+}
+.soreness-banner {
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid rgba(244, 63, 94, 0.45);
+  background: rgba(244, 63, 94, 0.11);
+  color: #ffe4e6;
+}
+.soreness-banner.is-moderate {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.1);
+  color: #fef3c7;
+}
+.soreness-banner.is-mild {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.08);
+  color: #e0f2fe;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rec-anim-breathe,
+  .rec-anim-sway,
+  .rec-pulse-dot,
+  .rec-breath-pill {
+    animation: none;
+  }
+}
+
