@@ -120,15 +120,23 @@
     const effDurationMin = getEffectiveDurationMin(dayObj);
     let setsDone = 0;
     let volumeKg = 0;
+    const exercisesSummary = [];
     dayObj.exercises.forEach(item => {
+      const ex = EXERCISES[item.exerciseId];
       const effSets = getEffectiveSets(item);
       const pref = getExPref(item.exerciseId, item.restSec);
       const sets = buildSmartSets(item.exerciseId, pref.variantId, pref.nextSuggestedStart ?? pref.startWeight, effSets, item.reps, pref.mode);
+      let maxW = 0;
       sets.forEach(s => {
         setsDone += 1;
+        const w = Number(s.weight) || 0;
+        if (w > maxW) maxW = w;
         const avgReps = parseInt(String(s.targetReps || item.reps || '10'), 10) || 10;
-        volumeKg += Math.round((Number(s.weight) || 0) * avgReps);
+        volumeKg += Math.round(w * avgReps);
       });
+      if (ex) {
+        exercisesSummary.push({ name: ex.name, sets: effSets, maxWeight: maxW });
+      }
     });
     const durationSec = effDurationMin * 60;
     const strengthKcal = calcStrengthKcal(durationSec, dayObj.metStrength, setsDone);
@@ -148,6 +156,7 @@
       cardioKcal: 0,
       totalKcal: strengthKcal,
       cardioLabel: null,
+      exercisesSummary,
       prs: []
     };
     appState.history.unshift(entry);
@@ -5119,6 +5128,18 @@
   }
 
   function openStoryShareModal(entry) {
+    if (window.FORGE_STORY) {
+      return window.FORGE_STORY.openStoryShareModal(entry, {
+        appState,
+        EXERCISES,
+        getActiveWeekPlan,
+        todayIsoKey,
+        demoModalEl,
+        modalExoNameEl,
+        modalExoMachineEl,
+        modalExoBodyEl
+      });
+    }
     const canvas = generateForgeStoryCanvas(entry);
     const dataUrl = canvas.toDataURL('image/png');
 
