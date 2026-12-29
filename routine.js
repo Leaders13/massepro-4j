@@ -562,9 +562,9 @@ window.FORGE_ROUTINE = (() => {
           </div>
 
           ${habitAddOpen ? `
-            <div style="display:flex; gap:6px;">
-              <input id="input-new-habit" type="text" class="form-input" style="padding:7px 9px; font-size:12px; flex:1;" placeholder="Ex. Magnésium, 10 min lecture, Thé vert…" />
-              <button id="btn-save-new-habit" type="button" class="btn btn-primary" style="padding:7px 11px; font-size:12px;">+ OK</button>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <input id="input-new-habit" type="text" class="form-input" style="padding:7px 9px; font-size:12px; flex:1; min-width:0;" placeholder="Ex. Magnésium, 10 min lecture, Thé vert…" />
+              <button id="btn-save-new-habit" type="button" class="btn btn-primary" style="width:auto; flex-shrink:0; padding:7px 12px; font-size:12px; white-space:nowrap;">+ OK</button>
             </div>
           ` : ''}
 

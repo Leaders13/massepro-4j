@@ -3366,9 +3366,9 @@
 
           ${c.videoPanelOpen ? `
             <div class="subpanel stack-sm" style="padding:9px;">
-              <div style="display:flex; gap:6px;">
-                <input id="input-cardio-yt" type="url" class="form-input" style="padding:7px 9px; font-size:12px; flex:1;" placeholder="Colle un lien vidéo YouTube (docu, match, podcast…)" />
-                <button id="btn-load-cardio-yt" type="button" class="btn btn-primary" style="padding:7px 11px; font-size:11.5px; white-space:nowrap;">▶ Lire</button>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input id="input-cardio-yt" type="url" class="form-input" style="padding:8px 10px; font-size:12px; flex:1; min-width:0;" placeholder="Colle un lien vidéo YouTube (docu, match, podcast…)" />
+                <button id="btn-load-cardio-yt" type="button" class="btn btn-primary" style="width:auto; flex-shrink:0; padding:8px 12px; font-size:12px; white-space:nowrap;">▶ Lire</button>
               </div>
               ${c.embedVideoId ? `
                 <div class="cardio-yt-wrap">
