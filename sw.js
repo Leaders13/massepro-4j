@@ -1,17 +1,14 @@
-const CACHE_NAME = 'forge-pwa-v20';
+const CACHE_NAME = 'forge-pwa-v21';
 const CORE_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=20',
-  './data/program.js?v=20',
-  './data/meals.js?v=20',
-  './nutrition.js?v=20',
-  './routine.js?v=20',
-  './app.js?v=20',
-  './assets/summits/montmartre.webp?v=20',
-  './assets/summits/eiffel.webp?v=20',
-  './assets/summits/galibier.webp?v=20',
-  './assets/summits/burj.webp?v=20',
+  './styles.css?v=21',
+  './data/program.js?v=21',
+  './data/meals.js?v=21',
+  './nutrition.js?v=21',
+  './routine.js?v=21',
+  './summit3d.js?v=21',
+  './app.js?v=21',
   './manifest.webmanifest?v=8',
   './assets/icons/icon-192.png?v=8',
   './assets/icons/icon-512.png?v=8'

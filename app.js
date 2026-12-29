@@ -2815,7 +2815,16 @@
     return html;
   }
 
+  let activeSummit3d = null;
+  function destroySummit3d() {
+    if (activeSummit3d) {
+      try { activeSummit3d.destroy(); } catch (e) {}
+      activeSummit3d = null;
+    }
+  }
+
   function triggerMilestoneBurstDom(c, summit, ms, isFinalSummit) {
+    if (activeSummit3d) activeSummit3d.celebrate(isFinalSummit);
     c.activeCelebration = {
       title: isFinalSummit ? 'SOMMET ATTEINT ! 🏆' : 'PALIER FRANCHI ! ✨',
       subtitle: `${summit.icon} ${ms.label}`,
@@ -2935,6 +2944,7 @@
   }
 
   function renderCardioActiveView() {
+    destroySummit3d();
     const c = activeCardio;
     const cf = c.cardio;
     const liveKcal = Math.round(c.burnedKcal);
@@ -2958,39 +2968,25 @@
           </button>
         </div>
 
-        <!-- 1. CARTE PRINCIPALE : SCÈNE 3D ASCENSION DE SOMMET OU ANNEAU CHRONO -->
+        <!-- 1. CARTE PRINCIPALE : VRAIE SCÈNE 3D INTERACTIVE TEMPS RÉEL OU ANNEAU CHRONO -->
         <section class="card stack-md" style="text-align:center;">
           ${c.hideTime ? `
-            <!-- SCÈNE 3D CINÉMATIQUE ANTI-ENNUI -->
+            <!-- VRAIE SCÈNE 3D INTERACTIVE 360° + PERSONNAGE QUI GRIMPE EN DIRECT -->
             <div class="stack-sm" style="text-align:left;">
               <div class="summit-3d-stage">
-                <img src="${escapeHtml(summit.img)}" alt="${escapeHtml(summit.name)} 3D" class="summit-3d-img" />
-                <div class="summit-3d-vignette"></div>
+                <canvas id="cardio-3d-canvas" class="summit-3d-canvas"></canvas>
 
                 <!-- HUD HAUT -->
-                <div class="summit-hud-top">
+                <div class="summit-hud-top" style="pointer-events:none;">
                   <div class="min-w-0">
-                    <div class="summit-hud-eyebrow">⛰️ ASCENSION 3D</div>
+                    <div class="summit-hud-eyebrow">⛰️ 3D INTERACTIF · Glisse pour tourner 360°</div>
                     <div class="summit-hud-title truncate">${summit.icon} ${escapeHtml(summit.name)} <span class="tabular" style="opacity:0.75; font-size:11px;">(${summit.heightM} m)</span></div>
                   </div>
                   <span id="cardio-summit-pct" class="summit-pct-pill tabular">${summitPct}%</span>
                 </div>
 
-                <!-- JAUGE VERTICALE LUMINEUSE D'ALTITUDE + BALISES -->
-                <div class="summit-alt-rail" aria-hidden="true">
-                  <div class="summit-alt-track">
-                    <div id="cardio-alt-fill" class="summit-alt-fill" style="height:${summitPct}%;"></div>
-                    ${summit.milestones.map((ms, idx) => {
-                      const pctPos = Math.min(100, Math.round((ms.m / summit.heightM) * 100));
-                      const done = c.climbedMeters >= ms.m;
-                      return `<span class="summit-rail-dot ${done ? 'done' : ''}" data-msidx="${idx}" style="bottom:${pctPos}%;"></span>`;
-                    }).join('')}
-                    <div id="cardio-alt-beacon" class="summit-alt-beacon" style="bottom:${summitPct}%;"></div>
-                  </div>
-                </div>
-
                 <!-- HUD BAS (D+ · KCAL · HEURE DE FIN) -->
-                <div class="summit-hud-bottom">
+                <div class="summit-hud-bottom" style="pointer-events:none;">
                   <div>
                     <div id="cardio-climb-val" class="summit-climb-big tabular">+${climbM} m <span>D+</span></div>
                     <div id="cardio-next-ms" class="summit-next-line">
@@ -3003,15 +2999,18 @@
                   </div>
                 </div>
 
-                <!-- OVERLAY CÉLÉBRATION PALIER (CONFETTIS + ONDE + TROPHÉE) -->
+                <!-- OVERLAY CÉLÉBRATION PALIER (TROPHÉE + ONDE + FEUX D'ARTIFICE 3D) -->
                 <div id="cardio-burst-overlay" class="milestone-burst-overlay hidden"></div>
               </div>
 
-              <!-- BARRE VERS LE PROCHAIN PALIER -->
-              <div class="summit-next-bar-wrap">
-                <div class="macro-mini-track" style="height:6px; background:rgba(255,255,255,0.06);">
+              <!-- BARRE VERS LE PROCHAIN PALIER + APERÇU ANIMATION -->
+              <div class="row-between" style="gap:8px; align-items:center;">
+                <div class="macro-mini-track" style="flex:1; height:6px; background:rgba(255,255,255,0.06);">
                   <div id="cardio-next-ms-bar" class="macro-mini-fill" style="width:${nextMsPct}%; background:linear-gradient(90deg, #22c55e, #fbbf24);"></div>
                 </div>
+                <button id="btn-preview-milestone" type="button" class="btn-ghost" style="padding:3px 8px; font-size:10px; white-space:nowrap; border-color:rgba(251,191,36,0.45); color:#fde047;">
+                  ✨ Tester palier
+                </button>
               </div>
 
               <!-- PISTE VISUELLE DES PALIERS DU MONUMENT -->
@@ -3033,7 +3032,7 @@
                 ${escapeHtml(c.milestoneBanner)}
               </div>
 
-              <!-- CHOIX DU SOMMET 3D -->
+              <!-- CHOIX DU MONUMENT 3D -->
               <div class="chip-row no-scrollbar" style="padding-top:2px;">
                 ${CARDIO_SUMMITS.map(sm => `
                   <button type="button" class="chip cardio-summit-btn ${c.summitId === sm.id ? 'active' : ''}" data-summit="${sm.id}" style="padding:5px 9px; font-size:11px;">
@@ -3238,10 +3237,27 @@
       });
     }
 
+    const canvas3d = document.getElementById('cardio-3d-canvas');
+    if (canvas3d && window.FORGE_SUMMIT_3D) {
+      activeSummit3d = window.FORGE_SUMMIT_3D.createController(canvas3d, c.summitId);
+      activeSummit3d.setProgress(c.climbedMeters / summit.heightM, c.speedKmh, c.paused);
+    }
+
+    const previewMsBtn = document.getElementById('btn-preview-milestone');
+    if (previewMsBtn) {
+      previewMsBtn.addEventListener('click', () => {
+        const sm = CARDIO_SUMMITS.find(s => s.id === activeCardio.summitId) || CARDIO_SUMMITS[0];
+        const previewTarget = sm.milestones.find(ms => activeCardio.climbedMeters < ms.m) || sm.milestones[0];
+        soundExerciseDone();
+        triggerMilestoneBurstDom(activeCardio, sm, previewTarget, false);
+      });
+    }
+
     document.getElementById('btn-cardio-pause').addEventListener('click', (e) => {
       activeCardio.paused = !activeCardio.paused;
       activeCardio.lastTickMs = Date.now();
       e.currentTarget.textContent = activeCardio.paused ? '▶ Reprendre' : '⏸ Pause';
+      if (activeSummit3d) activeSummit3d.setProgress(activeCardio.climbedMeters / summit.heightM, activeCardio.speedKmh, activeCardio.paused);
     });
     document.getElementById('btn-cardio-finish').addEventListener('click', completeCardioSession);
     updateCardioLiveDom();
@@ -3261,6 +3277,11 @@
     const liveKcal = Math.round(c.burnedKcal);
     const endClock = formatEndClock(c.remainingSec * 1000);
 
+    if (activeSummit3d) {
+      activeSummit3d.setSummit(c.summitId);
+      activeSummit3d.setProgress(c.climbedMeters / summit.heightM, c.speedKmh, c.paused);
+    }
+
     const clockEl = document.getElementById('cardio-clock');
     const kcalEl = document.getElementById('cardio-live-kcal');
     const ringEl = document.getElementById('cardio-ring');
@@ -3269,8 +3290,6 @@
     const summitPctEl = document.getElementById('cardio-summit-pct');
     const nextMsEl = document.getElementById('cardio-next-ms');
     const nextMsBarEl = document.getElementById('cardio-next-ms-bar');
-    const altFillEl = document.getElementById('cardio-alt-fill');
-    const altBeaconEl = document.getElementById('cardio-alt-beacon');
     const msBannerEl = document.getElementById('cardio-milestone-banner');
     const endClockEl = document.getElementById('cardio-end-clock');
     const endClock2El = document.getElementById('cardio-end-clock-2');
@@ -3282,8 +3301,6 @@
     if (summitPctEl) summitPctEl.textContent = `${summitPct}%`;
     if (nextMsEl) nextMsEl.innerHTML = `🎯 Cap : <strong>${escapeHtml(nextMs.label)}</strong>`;
     if (nextMsBarEl) nextMsBarEl.style.width = `${nextMsPct}%`;
-    if (altFillEl) altFillEl.style.height = `${summitPct}%`;
-    if (altBeaconEl) altBeaconEl.style.bottom = `${summitPct}%`;
     if (endClockEl) endClockEl.textContent = `🔔 Fin ~${endClock}`;
     if (endClock2El) endClock2El.textContent = endClock;
     if (msBannerEl && c.milestoneBanner) {
@@ -3291,12 +3308,10 @@
       msBannerEl.classList.remove('hidden');
     }
 
-    // Update milestone rail dots & pills live
+    // Update milestone pills live
     summit.milestones.forEach((ms, idx) => {
       const done = c.climbedMeters >= ms.m;
       const isCurrent = idx === nextMsIdx;
-      const rDot = document.querySelector(`.summit-rail-dot[data-msidx="${idx}"]`);
-      if (rDot) rDot.classList.toggle('done', done);
       const pill = document.querySelector(`.summit-ms-pill[data-mspill="${idx}"]`);
       if (pill) {
         const wasDone = pill.classList.contains('done');
@@ -3319,8 +3334,10 @@
 
   function completeCardioSession() {
     if (!activeCardio) return;
+    destroySummit3d();
     syncCardioClock(activeCardio);
     clearInterval(activeCardio.intervalId);
+    if (activeCardio.burstTimeoutId) clearTimeout(activeCardio.burstTimeoutId);
     const c = activeCardio;
     const minsDone = Math.max(1, c.elapsedSec / 60);
     const cardioKcal = Math.round(c.burnedKcal || (minsDone * c.kcalPerMin));
@@ -3340,6 +3357,7 @@
 
   function startAbsCircuit(standalone = false) {
     clearPlayers();
+    destroySummit3d();
     if (activeCardio?.intervalId) { clearInterval(activeCardio.intervalId); activeCardio = null; }
     if (activeAbs?.intervalId) clearInterval(activeAbs.intervalId);
     if (standalone) activeWorkout = null;
