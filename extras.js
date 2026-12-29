@@ -66,7 +66,7 @@ window.FORGE_EXTRAS = (() => {
         coachNote = '🧠 Courbatures générales → séance Congestion Bras & Épaules légère (zéro surcharge nerveuse).';
       } else {
         chosenFocus = 'burn';
-        coachNote = '🔥 Corps frais ! Circuit Full Body brûle-graisse idéal pour un week-end actif.';
+        coachNote = '🔥 Corps frais ! Circuit Full Body brûle-graisse idéal pour un jour de repos actif.';
       }
     }
 
@@ -76,11 +76,11 @@ window.FORGE_EXTRAS = (() => {
     const picked = rotated.slice(0, durCfg.exCount);
 
     const focusMeta = {
-      burn: { title: 'Bonus Week-end — Brûle-Graisse', focus: 'Full Body · Congestion & Calories', met: 6.0 },
-      arms: { title: 'Bonus Week-end — Bras & Épaules', focus: 'Deltoïdes · Biceps · Triceps', met: 5.2 },
-      upper: { title: 'Bonus Week-end — Pecs & Dos', focus: 'Pectoraux · Grand dorsal · Posture', met: 5.6 },
-      lower: { title: 'Bonus Week-end — Jambes & Fessiers', focus: 'Quadriceps · Fessiers · Ischios', met: 6.1 }
-    }[chosenFocus] || { title: 'Séance Bonus Week-end', focus: 'Musculation libre 3D', met: 5.6 };
+      burn: { title: 'Séance Bonus — Brûle-Graisse', focus: 'Full Body · Congestion & Calories', met: 6.0 },
+      arms: { title: 'Séance Bonus — Bras & Épaules', focus: 'Deltoïdes · Biceps · Triceps', met: 5.2 },
+      upper: { title: 'Séance Bonus — Pecs & Dos', focus: 'Pectoraux · Grand dorsal · Posture', met: 5.6 },
+      lower: { title: 'Séance Bonus — Jambes & Fessiers', focus: 'Quadriceps · Fessiers · Ischios', met: 6.1 }
+    }[chosenFocus] || { title: 'Séance Bonus · Jour de repos', focus: 'Musculation libre 3D', met: 5.6 };
 
     return {
       id: `bonus_wknd_${Date.now()}`,
@@ -116,7 +116,7 @@ window.FORGE_EXTRAS = (() => {
         <div class="row-between">
           <div>
             <span class="eyebrow" style="color:#c084fc;">🎲 Envie d’aller à la salle ?</span>
-            <h3 class="h3" style="margin-top:4px;">Séance Bonus Week-end</h3>
+            <h3 class="h3" style="margin-top:4px;">Séance Bonus · Jour de repos</h3>
           </div>
           <button id="btn-toggle-bonus-gen" type="button" class="chip ${bonusUi.open ? 'active' : ''}" style="padding:5px 10px; font-size:11px;">
             ${bonusUi.open ? 'Fermer ✕' : 'Créer →'}
@@ -125,10 +125,10 @@ window.FORGE_EXTRAS = (() => {
 
         ${!bonusUi.open ? `
           <div class="text-xs muted" style="line-height:1.45;">
-            Tu t’ennuies un samedi ou dimanche ? Génère en 2 clics une vraie séance guidée 3D adaptée à tes courbatures — <strong>sans dérégler ton planning de la semaine</strong>.
+            Envie de bouger sur ton jour de repos ? Génère en 2 clics une vraie séance guidée 3D adaptée à tes courbatures — <strong>sans dérégler ton planning de la semaine</strong>.
           </div>
           <button id="btn-open-bonus-gen" type="button" class="btn btn-primary" style="background:linear-gradient(135deg, #9333ea 0%, #e53935 100%);">
-            🎲 Je m’ennuie : prépare-moi une séance salle !
+            🎲 Préparer une séance Bonus à la salle
           </button>
         ` : `
           <div class="stack-sm">
@@ -817,6 +817,347 @@ window.FORGE_EXTRAS = (() => {
     return `<span id="forge-live-hr-pill" class="badge" style="border-color:rgba(244,63,94,0.5); background:rgba(244,63,94,0.14); color:#ffe4e6;">❤️ <strong>${hrState.bpm} BPM</strong> · <span style="color:${z.col};">${z.short}</span></span>`;
   }
 
+  /* ============================================================
+     5. MINI-MODULE RESPIRATION ANTI-STRESS & SOMMEIL (v27)
+     ============================================================ */
+  const BREATH_PROTOCOLS = [
+    {
+      id: 'coherence',
+      label: '🌊 Cohérence 5-5',
+      durationMin: 5,
+      totalSec: 300,
+      benefit: 'Baisse le cortisol, calme le stress & coupe les fringales de jeûne.',
+      phases: [
+        { type: 'inhale', label: 'Inspire doucement', short: 'Inspire', sec: 5 },
+        { type: 'exhale', label: 'Expire lentement', short: 'Expire', sec: 5 }
+      ]
+    },
+    {
+      id: 'sleep478',
+      label: '🌙 Sommeil 4-7-8',
+      durationMin: 3,
+      totalSec: 180,
+      benefit: 'Ralentit le rythme cardiaque pour un endormissement plus rapide.',
+      phases: [
+        { type: 'inhale', label: 'Inspire par le nez', short: 'Inspire', sec: 4 },
+        { type: 'hold', label: 'Retiens doucement', short: 'Bloque', sec: 7 },
+        { type: 'exhale', label: 'Expire longuement', short: 'Expire', sec: 8 }
+      ]
+    },
+    {
+      id: 'box4',
+      label: '⚡ Box 4-4-4-4',
+      durationMin: 2,
+      totalSec: 120,
+      benefit: 'Reset mental express en 2 min (pression, fatigue, concentration).',
+      phases: [
+        { type: 'inhale', label: 'Inspire', short: 'Inspire', sec: 4 },
+        { type: 'hold', label: 'Bloque poumons pleins', short: 'Bloque', sec: 4 },
+        { type: 'exhale', label: 'Expire', short: 'Expire', sec: 4 },
+        { type: 'hold', label: 'Pause poumons vides', short: 'Pause', sec: 4 }
+      ]
+    }
+  ];
+
+  let breathState = {
+    protocolId: 'coherence',
+    running: false,
+    completed: false,
+    soundEnabled: true,
+    totalSecLeft: 300,
+    phaseIdx: 0,
+    phaseSecLeft: 5,
+    cyclesDone: 0
+  };
+  let breathInterval = null;
+  let breathAudioCtx = null;
+
+  function getBreathProtocol(id) {
+    return BREATH_PROTOCOLS.find(p => p.id === id) || BREATH_PROTOCOLS[0];
+  }
+
+  function playCalmChime(kind) {
+    if (!breathState.soundEnabled) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!breathAudioCtx) breathAudioCtx = new AC();
+      if (breathAudioCtx.state === 'suspended') breathAudioCtx.resume();
+      const now = breathAudioCtx.currentTime;
+      const playTone = (freq, startOffset, dur, vol) => {
+        const osc = breathAudioCtx.createOscillator();
+        const gain = breathAudioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + startOffset);
+        gain.gain.setValueAtTime(0.0001, now + startOffset);
+        gain.gain.exponentialRampToValueAtTime(vol, now + startOffset + 0.06);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + dur);
+        osc.connect(gain);
+        gain.connect(breathAudioCtx.destination);
+        osc.start(now + startOffset);
+        osc.stop(now + startOffset + dur + 0.02);
+      };
+      if (kind === 'inhale') playTone(396, 0, 0.45, 0.07);
+      else if (kind === 'hold') playTone(528, 0, 0.35, 0.055);
+      else if (kind === 'exhale') playTone(330, 0, 0.55, 0.07);
+      else if (kind === 'done') {
+        playTone(440, 0, 0.45, 0.08);
+        playTone(554.37, 0.18, 0.55, 0.08);
+        playTone(659.25, 0.36, 0.75, 0.08);
+      }
+    } catch (_) {}
+  }
+
+  function formatMmSs(sec) {
+    const s = Math.max(0, Math.round(sec));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  }
+
+  function stopBreathTimer() {
+    if (breathInterval) {
+      clearInterval(breathInterval);
+      breathInterval = null;
+    }
+    breathState.running = false;
+  }
+
+  function resetBreathState(protocolId) {
+    stopBreathTimer();
+    const proto = getBreathProtocol(protocolId || breathState.protocolId);
+    breathState.protocolId = proto.id;
+    breathState.completed = false;
+    breathState.totalSecLeft = proto.totalSec;
+    breathState.phaseIdx = 0;
+    breathState.phaseSecLeft = proto.phases[0].sec;
+    breathState.cyclesDone = 0;
+  }
+
+  function updateBreathDom() {
+    const proto = getBreathProtocol(breathState.protocolId);
+    const phase = proto.phases[breathState.phaseIdx] || proto.phases[0];
+    const orbWrap = document.getElementById('breath-orb-wrap');
+    const orb = document.getElementById('breath-orb');
+    const halo = document.getElementById('breath-orb-halo');
+    const phaseEl = document.getElementById('breath-phase-short');
+    const secEl = document.getElementById('breath-phase-sec');
+    const cueEl = document.getElementById('breath-cue-text');
+    const metaEl = document.getElementById('breath-meta-line');
+    const startBtn = document.getElementById('btn-breath-start');
+    const soundBtn = document.getElementById('btn-breath-sound');
+    const benefitEl = document.getElementById('breath-benefit-text');
+    const doneBanner = document.getElementById('breath-done-banner');
+
+    if (benefitEl) benefitEl.textContent = `${proto.durationMin} min · ${proto.benefit}`;
+
+    document.querySelectorAll('.breath-proto-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.bproto === proto.id);
+    });
+
+    if (soundBtn) {
+      soundBtn.textContent = breathState.soundEnabled ? '🔊 Son' : '🔇 Muet';
+    }
+
+    if (orb && halo && orbWrap) {
+      orb.classList.remove('phase-inhale', 'phase-hold', 'phase-exhale');
+      orbWrap.classList.remove('is-expand');
+      if (breathState.running) {
+        const transSec = phase.type === 'hold' ? 0.45 : Math.max(0.9, phase.sec - 0.15);
+        orb.style.transitionDuration = `${transSec}s`;
+        halo.style.transitionDuration = `${transSec}s`;
+        if (phase.type === 'inhale') {
+          orb.classList.add('phase-inhale');
+          orbWrap.classList.add('is-expand');
+        } else if (phase.type === 'hold') {
+          orb.classList.add('phase-hold');
+          const prevPhase = proto.phases[(breathState.phaseIdx + proto.phases.length - 1) % proto.phases.length];
+          if (prevPhase && prevPhase.type === 'inhale') {
+            orbWrap.classList.add('is-expand');
+          } else {
+            orb.classList.remove('phase-hold');
+            orb.classList.add('phase-exhale');
+          }
+        } else {
+          orb.classList.add('phase-exhale');
+        }
+      } else {
+        orb.style.transitionDuration = '0.5s';
+        halo.style.transitionDuration = '0.5s';
+      }
+    }
+
+    if (phaseEl) {
+      phaseEl.textContent = breathState.completed
+        ? 'Apaisé ✓'
+        : breathState.running
+          ? phase.short
+          : (breathState.totalSecLeft < proto.totalSec ? 'En pause' : 'Prêt');
+    }
+    if (secEl) {
+      secEl.textContent = breathState.completed
+        ? '✨'
+        : breathState.running
+          ? `${breathState.phaseSecLeft}s`
+          : `${proto.durationMin} min`;
+    }
+    if (cueEl) {
+      cueEl.textContent = breathState.completed
+        ? 'Séance terminée — Système nerveux apaisé.'
+        : breathState.running
+          ? `${phase.label}…`
+          : `Ferme les yeux si tu veux · bip doux à chaque phase`;
+    }
+    if (metaEl) {
+      metaEl.textContent = `Reste ${formatMmSs(breathState.totalSecLeft)} · Cycles ${breathState.cyclesDone}`;
+    }
+    if (startBtn) {
+      startBtn.textContent = breathState.running
+        ? '⏸ Pause'
+        : breathState.completed
+          ? '▶ Recommencer'
+          : (breathState.totalSecLeft < proto.totalSec ? '▶ Reprendre' : '▶ Démarrer');
+    }
+    if (doneBanner) {
+      doneBanner.classList.toggle('hidden', !breathState.completed);
+    }
+  }
+
+  function startBreathTimer() {
+    const proto = getBreathProtocol(breathState.protocolId);
+    if (breathState.completed || breathState.totalSecLeft <= 0) {
+      resetBreathState(proto.id);
+    }
+    stopBreathTimer();
+    breathState.running = true;
+    const initialPhase = proto.phases[breathState.phaseIdx] || proto.phases[0];
+    playCalmChime(initialPhase.type);
+    updateBreathDom();
+
+    breathInterval = setInterval(() => {
+      if (!document.getElementById('breath-orb')) {
+        stopBreathTimer();
+        return;
+      }
+      breathState.totalSecLeft -= 1;
+      breathState.phaseSecLeft -= 1;
+
+      if (breathState.totalSecLeft <= 0) {
+        breathState.totalSecLeft = 0;
+        breathState.completed = true;
+        stopBreathTimer();
+        playCalmChime('done');
+        updateBreathDom();
+        return;
+      }
+
+      if (breathState.phaseSecLeft <= 0) {
+        const nextIdx = (breathState.phaseIdx + 1) % proto.phases.length;
+        if (nextIdx === 0) breathState.cyclesDone += 1;
+        breathState.phaseIdx = nextIdx;
+        const nextPhase = proto.phases[nextIdx];
+        breathState.phaseSecLeft = nextPhase.sec;
+        playCalmChime(nextPhase.type);
+      }
+
+      updateBreathDom();
+    }, 1000);
+  }
+
+  function renderBreathCard() {
+    const proto = getBreathProtocol(breathState.protocolId);
+    return `
+      <section class="card card-compact stack-sm" id="forge-breath-card" style="border-color:rgba(56,189,248,0.28); background:linear-gradient(155deg, rgba(56,189,248,0.08), rgba(168,85,247,0.05) 55%, rgba(15,23,42,0.92));">
+        <div class="row-between" style="gap:6px;">
+          <div class="eyebrow" style="color:#7dd3fc;">🌬️ Anti-Stress & Sommeil</div>
+          <button id="btn-breath-sound" type="button" class="btn-ghost" style="padding:3px 8px; font-size:10.5px;">
+            ${breathState.soundEnabled ? '🔊 Son' : '🔇 Muet'}
+          </button>
+        </div>
+
+        <div style="display:flex; flex-wrap:wrap; gap:5px;">
+          ${BREATH_PROTOCOLS.map(p => `
+            <button type="button" class="chip breath-proto-btn ${proto.id === p.id ? 'active' : ''}" data-bproto="${p.id}" style="padding:5px 8px; font-size:10.5px;">
+              ${escapeHtml(p.label)}
+            </button>
+          `).join('')}
+        </div>
+
+        <div id="breath-benefit-text" class="text-xs muted" style="line-height:1.35;">
+          ${proto.durationMin} min · ${escapeHtml(proto.benefit)}
+        </div>
+
+        <div class="breath-stage">
+          <div id="breath-orb-wrap" class="breath-orb-wrap">
+            <div id="breath-orb-halo" class="breath-orb-halo"></div>
+            <div id="breath-orb" class="breath-orb">
+              <div id="breath-phase-short" style="font-size:13px; font-weight:800; letter-spacing:0.03em; color:#f8fafc;">Prêt</div>
+              <div id="breath-phase-sec" class="tabular" style="font-size:20px; font-weight:900; color:#7dd3fc; margin-top:2px;">${proto.durationMin} min</div>
+            </div>
+          </div>
+          <div id="breath-cue-text" class="text-xs" style="font-weight:700; text-align:center; color:#e2e8f0;">
+            Ferme les yeux si tu veux · bip doux à chaque phase
+          </div>
+          <div id="breath-meta-line" class="text-xs muted tabular">
+            Reste ${formatMmSs(breathState.totalSecLeft)} · Cycles ${breathState.cyclesDone}
+          </div>
+        </div>
+
+        <div id="breath-done-banner" class="cal-advice-box cal-advice-ok ${breathState.completed ? '' : 'hidden'}" style="font-size:11.5px; text-align:center;">
+          ✨ Bravo ! Respiration terminée — stress en baisse et récup’ optimisée.
+        </div>
+
+        <div class="grid-2" style="gap:6px;">
+          <button id="btn-breath-start" type="button" class="btn btn-primary" style="padding:10px; font-size:12.5px;">
+            ▶ Démarrer
+          </button>
+          <button id="btn-breath-reset" type="button" class="btn-ghost" style="padding:10px; font-size:12.5px;">
+            ↺ Réinitialiser
+          </button>
+        </div>
+      </section>
+    `;
+  }
+
+  function bindBreathEvents() {
+    document.querySelectorAll('.breath-proto-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        resetBreathState(btn.dataset.bproto);
+        updateBreathDom();
+      });
+    });
+
+    const soundBtn = document.getElementById('btn-breath-sound');
+    if (soundBtn) {
+      soundBtn.addEventListener('click', () => {
+        breathState.soundEnabled = !breathState.soundEnabled;
+        updateBreathDom();
+      });
+    }
+
+    const startBtn = document.getElementById('btn-breath-start');
+    if (startBtn) {
+      startBtn.addEventListener('click', () => {
+        if (breathState.running) {
+          stopBreathTimer();
+          updateBreathDom();
+        } else {
+          startBreathTimer();
+        }
+      });
+    }
+
+    const resetBtn = document.getElementById('btn-breath-reset');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        resetBreathState(breathState.protocolId);
+        updateBreathDom();
+      });
+    }
+
+    updateBreathDom();
+  }
+
   return {
     generateBonusPlan,
     renderWeekendBonusCard,
@@ -830,6 +1171,10 @@ window.FORGE_EXTRAS = (() => {
     getHrZone,
     renderWatchSyncCard,
     bindWatchSyncEvents,
-    renderLiveHrPillHtml
+    renderLiveHrPillHtml,
+    BREATH_PROTOCOLS,
+    renderBreathCard,
+    bindBreathEvents,
+    stopBreathTimer
   };
 })();

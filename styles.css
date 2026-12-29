@@ -2297,4 +2297,68 @@ body.in-session.has-mini-bar .mini-music-bar {
   box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.35);
 }
 
+/* ============================================================
+   RESPIRATION ANTI-STRESS & SOMMEIL (v27)
+   ============================================================ */
+.breath-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 8px 12px;
+  gap: 10px;
+}
+.breath-orb-wrap {
+  position: relative;
+  width: 144px;
+  height: 144px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.breath-orb-halo {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.35), rgba(168, 85, 247, 0.08) 65%, transparent 75%);
+  transform: scale(0.72);
+  transition: transform 0.9s ease-in-out, opacity 0.6s ease;
+}
+.breath-orb {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, rgba(56, 189, 248, 0.42), rgba(15, 23, 42, 0.92));
+  border: 2px solid rgba(56, 189, 248, 0.7);
+  box-shadow: 0 0 26px rgba(56, 189, 248, 0.32);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  transform: scale(0.78);
+  transition: transform 0.9s ease-in-out, border-color 0.4s ease, box-shadow 0.4s ease;
+}
+.breath-orb.phase-inhale {
+  transform: scale(1.12);
+  border-color: #38bdf8;
+  box-shadow: 0 0 36px rgba(56, 189, 248, 0.55);
+}
+.breath-orb.phase-hold {
+  transform: scale(1.12);
+  border-color: #a78bfa;
+  box-shadow: 0 0 34px rgba(167, 139, 250, 0.5);
+}
+.breath-orb.phase-exhale {
+  transform: scale(0.74);
+  border-color: #4ade80;
+  box-shadow: 0 0 22px rgba(74, 222, 128, 0.32);
+}
+.breath-orb.phase-inhale ~ .breath-orb-halo,
+.breath-orb-wrap.is-expand .breath-orb-halo {
+  transform: scale(1.16);
+  opacity: 0.95;
+}
+
+
 

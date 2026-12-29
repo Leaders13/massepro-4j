@@ -182,6 +182,9 @@ window.FORGE_ROUTINE = (() => {
       hiitInterval = null;
     }
     hiitState.running = false;
+    if (window.FORGE_EXTRAS && window.FORGE_EXTRAS.stopBreathTimer) {
+      window.FORGE_EXTRAS.stopBreathTimer();
+    }
   }
 
   function computeWaterGoalMl(appState) {
@@ -919,6 +922,9 @@ window.FORGE_ROUTINE = (() => {
           </div>
         </section>
 
+        <!-- 4B. RESPIRATION ANTI-STRESS & SOMMEIL (v27) -->
+        ${window.FORGE_EXTRAS && window.FORGE_EXTRAS.renderBreathCard ? window.FORGE_EXTRAS.renderBreathCard() : ''}
+
         <!-- 5. MES HABITUDES & COMPLÉMENTS -->
         <section class="card card-compact stack-sm">
           <div class="row-between">
@@ -1315,7 +1321,7 @@ window.FORGE_ROUTINE = (() => {
       });
     });
 
-    // Pont Montre / Garmin
+    // Pont Montre / Garmin + Respiration Anti-Stress & Sommeil
     if (window.FORGE_EXTRAS) {
       window.FORGE_EXTRAS.bindWatchSyncEvents({
         appState: ctx.appState,
@@ -1323,6 +1329,9 @@ window.FORGE_ROUTINE = (() => {
         markTodayActive: ctx.markTodayActive,
         rerenderRoutine: () => renderRoutineView(ctx)
       }, todayIso);
+      if (window.FORGE_EXTRAS.bindBreathEvents) {
+        window.FORGE_EXTRAS.bindBreathEvents();
+      }
     }
 
     // SOS Courbatures & Mobilité
