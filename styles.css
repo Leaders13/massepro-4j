@@ -1706,3 +1706,27 @@ body.in-session.has-mini-bar .mini-music-bar {
   background: rgba(56, 189, 248, 0.1);
 }
 
+/* v18: Cardio Summit Ascension & Video/Podcast Free Mode */
+.summit-stage {
+  padding: 10px 11px;
+  border-radius: 13px;
+  background: linear-gradient(180deg, rgba(139, 92, 246, 0.1), rgba(11, 13, 16, 0.92));
+  border: 1px solid rgba(167, 139, 250, 0.36);
+}
+.summit-svg {
+  width: 100%;
+  height: 92px;
+  display: block;
+}
+.cardio-video-card {
+  border-color: rgba(56, 189, 248, 0.4);
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.08), var(--bg-elevated));
+}
+.cardio-yt-wrap {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 11px;
+  overflow: hidden;
+  background: #000;
+  border: 1px solid var(--border-strong);
+}

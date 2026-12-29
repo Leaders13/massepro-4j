@@ -3061,6 +3061,91 @@
     startCardioSession(true);
   }
 
+  const CARDIO_SUMMITS = [
+    {
+      id: 'montmartre', icon: '⛪', name: 'Butte Montmartre', heightM: 130,
+      milestones: [
+        { m: 40, label: 'Place des Abbesses' },
+        { m: 85, label: 'Haut du Funiculaire' },
+        { m: 130, label: 'Parvis du Sacré-Cœur 🏆' }
+      ]
+    },
+    {
+      id: 'eiffel', icon: '🗼', name: 'Tour Eiffel', heightM: 300,
+      milestones: [
+        { m: 57, label: '1er étage (57 m)' },
+        { m: 115, label: '2e étage (115 m)' },
+        { m: 210, label: 'Dernier tronçon (210 m)' },
+        { m: 300, label: 'Sommet Tour Eiffel 🏆' }
+      ]
+    },
+    {
+      id: 'galibier', icon: '⛰️', name: 'Col du Galibier', heightM: 500,
+      milestones: [
+        { m: 125, label: 'Plan Lachat (125 m)' },
+        { m: 250, label: 'Mi-col (250 m)' },
+        { m: 380, label: 'Dernier lacet (380 m)' },
+        { m: 500, label: 'Sommet Galibier 🏆' }
+      ]
+    },
+    {
+      id: 'burj', icon: '🏙️', name: 'Burj Khalifa', heightM: 828,
+      milestones: [
+        { m: 200, label: '50e étage (200 m)' },
+        { m: 452, label: 'At The Top (452 m)' },
+        { m: 650, label: 'Niveau 150 (650 m)' },
+        { m: 828, label: 'Flèche Burj Khalifa 🏆' }
+      ]
+    }
+  ];
+
+  function extractYoutubeVideoId(urlStr) {
+    const s = String(urlStr || '').trim();
+    if (!s) return '';
+    const m = s.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+    return m ? m[1] : '';
+  }
+
+  function formatEndClock(msFromNow) {
+    const d = new Date(Date.now() + Math.max(0, msFromNow));
+    return `${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function computeCardioClimbMetersPerSec(c) {
+    if (c.cardio.id === 'treadmill_incline') {
+      const mPerSec = (c.speedKmh * 1000) / 3600;
+      return mPerSec * (Math.max(1, c.incline) / 100);
+    }
+    // Equivalent climb rate for elliptical / rower so Ascension works on all cardio machines
+    return 0.14;
+  }
+
+  function syncCardioClock(c) {
+    if (!c) return;
+    const now = Date.now();
+    if (c.paused) return;
+    const deltaSec = Math.max(0, (now - c.lastTickMs) / 1000);
+    c.lastTickMs = now;
+    if (deltaSec <= 0) return;
+
+    c.elapsedSec = Math.min(c.totalSec, c.elapsedSec + deltaSec);
+    c.remainingSec = Math.max(0, c.totalSec - c.elapsedSec);
+    c.climbedMeters += deltaSec * computeCardioClimbMetersPerSec(c);
+    c.burnedKcal += (deltaSec / 60) * c.kcalPerMin;
+  }
+
+  function checkCardioSummitMilestones(c) {
+    const summit = CARDIO_SUMMITS.find(s => s.id === c.summitId) || CARDIO_SUMMITS[0];
+    summit.milestones.forEach((ms, idx) => {
+      const key = `${summit.id}:${idx}`;
+      if (!c.reachedMilestones.has(key) && c.climbedMeters >= ms.m) {
+        c.reachedMilestones.add(key);
+        c.milestoneBanner = `🎉 Palier franchi : ${summit.icon} ${ms.label} !`;
+        soundExerciseDone();
+      }
+    });
+  }
+
   function startCardioSession(standalone = false) {
     clearPlayers();
     if (activeCardio?.intervalId) clearInterval(activeCardio.intervalId);
@@ -3069,10 +3154,20 @@
     const cf = CARDIO_FINISHERS[finisherSelection.cardioId];
     const totalSec = finisherSelection.durationMin * 60;
     const kcalPerMin = calcCardioKcalPerMin(cf.id, finisherSelection.incline, finisherSelection.speedKmh);
+    const estClimbM = (totalSec * ((finisherSelection.speedKmh * 1000) / 3600) * (finisherSelection.incline / 100));
+    const defaultSummit = estClimbM >= 240 ? 'eiffel' : 'montmartre';
 
     activeCardio = {
       standalone, cardio: cf, incline: finisherSelection.incline, speedKmh: finisherSelection.speedKmh,
       totalSec, remainingSec: totalSec, elapsedSec: 0, kcalPerMin,
+      burnedKcal: 0, climbedMeters: 0, lastTickMs: Date.now(),
+      hideTime: cf.id === 'treadmill_incline', // Anti-ennui par défaut sur tapis incliné !
+      summitId: defaultSummit,
+      reachedMilestones: new Set(),
+      milestoneBanner: '',
+      videoPanelOpen: false,
+      embedVideoId: '',
+      notifEnabled: (typeof Notification !== 'undefined' && Notification.permission === 'granted'),
       paused: false, halfAnnounced: false, lastMinAnnounced: false, intervalId: null
     };
 
@@ -3091,59 +3186,206 @@
 
     activeCardio.intervalId = setInterval(() => {
       if (!activeCardio || activeCardio.paused) return;
-      activeCardio.elapsedSec += 1;
-      activeCardio.remainingSec = Math.max(0, activeCardio.remainingSec - 1);
+      syncCardioClock(activeCardio);
+      checkCardioSummitMilestones(activeCardio);
+
       if (!activeCardio.halfAnnounced && activeCardio.elapsedSec >= Math.floor(activeCardio.totalSec / 2)) {
         activeCardio.halfAnnounced = true;
         playCoachClip('coach_cardio_half', "Mi-parcours ! Tu tiens super bien, ne lâche rien !");
       }
-      if (!activeCardio.lastMinAnnounced && activeCardio.remainingSec === 60) {
+      if (!activeCardio.lastMinAnnounced && activeCardio.remainingSec <= 60 && activeCardio.remainingSec > 0) {
         activeCardio.lastMinAnnounced = true;
         playCoachClip('coach_cardio_lastmin', "Dernière minute ! Donne tout jusqu'au bout !");
       }
-      if (activeCardio.remainingSec > 0 && activeCardio.remainingSec <= 3) soundCountdownTick();
+      const remRounded = Math.ceil(activeCardio.remainingSec);
+      if (remRounded > 0 && remRounded <= 3) soundCountdownTick();
       updateCardioLiveDom();
-      if (activeCardio.remainingSec <= 0) completeCardioSession();
+      if (activeCardio.remainingSec <= 0) {
+        if (activeCardio.notifEnabled && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          try {
+            new Notification('FORGE — Cardio terminé 🏆', {
+              body: `Bravo ! +${Math.round(activeCardio.climbedMeters)} m grimpés · ~${Math.round(activeCardio.burnedKcal)} kcal brûlées.`
+            });
+          } catch (e) {}
+        }
+        completeCardioSession();
+      }
     }, 1000);
   }
 
   function renderCardioActiveView() {
     const c = activeCardio;
     const cf = c.cardio;
-    const liveKcal = Math.round((c.elapsedSec / 60) * c.kcalPerMin);
-    const estTotalKcal = Math.round((c.totalSec / 60) * c.kcalPerMin);
+    const liveKcal = Math.round(c.burnedKcal);
+    const estTotalKcal = Math.round(c.burnedKcal + (c.remainingSec / 60) * c.kcalPerMin);
+    const summit = CARDIO_SUMMITS.find(s => s.id === c.summitId) || CARDIO_SUMMITS[0];
+    const climbM = Math.round(c.climbedMeters);
+    const summitPct = Math.min(100, Math.round((c.climbedMeters / summit.heightM) * 100));
+    const nextMs = summit.milestones.find(ms => c.climbedMeters < ms.m) || summit.milestones[summit.milestones.length - 1];
+    const endHourText = formatEndClock(c.remainingSec * 1000);
+    const dotX = (18 + (summitPct / 100) * 264).toFixed(1);
+    const dotY = (82 - (summitPct / 100) * 62).toFixed(1);
 
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
-        <div class="row-between">
+        <div class="row-between" style="gap:6px;">
           <span class="badge badge-primary">Cardio en cours 🔥</span>
-          <span class="text-xs muted tabular" style="font-weight:700;">Objectif ~${estTotalKcal} kcal</span>
+          <button id="btn-toggle-hide-time" type="button" class="chip ${c.hideTime ? 'active' : ''}" style="padding:5px 10px; font-size:11px;">
+            ${c.hideTime ? '🙈 Chrono masqué (zen)' : '👁️ Cacher le chrono'}
+          </button>
         </div>
 
+        <!-- 1. CARTE PRINCIPALE : ASCENSION DE SOMMET (CHRONO MASQUÉ) OU ANNEAU CLASSIQUE -->
         <section class="card stack-md" style="text-align:center;">
-          <div class="ring-wrap">
-            <svg class="ring-svg" viewBox="0 0 200 200">
-              <circle cx="100" cy="100" r="88" fill="none" stroke="var(--border)" stroke-width="11"></circle>
-              <circle id="cardio-ring" cx="100" cy="100" r="88" fill="none" stroke="var(--primary)" stroke-width="11" stroke-linecap="round" stroke-dasharray="552.92" stroke-dashoffset="0" class="ring-progress"></circle>
-            </svg>
-            <div class="ring-center">
-              <div id="cardio-clock" class="ring-time tabular">${formatClock(c.remainingSec)}</div>
-              <div id="cardio-live-kcal" class="text-primary tabular" style="font-size:15px; font-weight:900; margin-top:6px;">${liveKcal} kcal brûlées</div>
-            </div>
-          </div>
+          ${c.hideTime ? `
+            <!-- MODE ANTI-ENNUI : ASCENSION DE SOMMET SANS COMPTEUR DE SECONDES -->
+            <div class="stack-sm" style="text-align:left;">
+              <div class="row-between">
+                <div>
+                  <div class="eyebrow" style="color:#c4b5fd;">⛰️ Mode Ascension · Sans surveiller le temps</div>
+                  <div class="h3" style="margin-top:2px;">${summit.icon} ${escapeHtml(summit.name)} <span class="muted text-xs tabular">(${summit.heightM} m)</span></div>
+                </div>
+                <span id="cardio-summit-pct" class="badge badge-success tabular" style="font-size:12px;">${summitPct}%</span>
+              </div>
 
+              <div class="summit-stage">
+                <svg class="summit-svg" viewBox="0 0 300 96" preserveAspectRatio="none">
+                  <defs>
+                    <linearGradient id="summitFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.35"/>
+                      <stop offset="100%" stop-color="#0b0d10" stop-opacity="0.05"/>
+                    </linearGradient>
+                  </defs>
+                  <path d="M 10 88 L 95 56 L 175 40 L 282 18 L 292 88 Z" fill="url(#summitFill)" stroke="rgba(167,139,250,0.35)" stroke-width="1.5"/>
+                  <line x1="18" y1="82" x2="282" y2="20" stroke="rgba(255,255,255,0.16)" stroke-width="3" stroke-dasharray="5 5" stroke-linecap="round"/>
+                  <line id="cardio-summit-line" x1="18" y1="82" x2="${dotX}" y2="${dotY}" stroke="#22c55e" stroke-width="4" stroke-linecap="round"/>
+                  <circle id="cardio-summit-dot" cx="${dotX}" cy="${dotY}" r="6" fill="#4ade80" stroke="#0b0d10" stroke-width="2"/>
+                </svg>
+                <div class="row-between" style="margin-top:6px;">
+                  <div>
+                    <div id="cardio-climb-val" class="h2 tabular" style="color:#4ade80; line-height:1;">+${climbM} m <span class="text-xs muted" style="font-weight:700;">D+</span></div>
+                    <div id="cardio-next-ms" class="text-xs muted" style="font-size:11px; margin-top:2px;">
+                      Prochain palier : <strong>${escapeHtml(nextMs.label)}</strong>
+                    </div>
+                  </div>
+                  <div style="text-align:right;">
+                    <div id="cardio-live-kcal" class="text-primary tabular" style="font-size:15px; font-weight:900;">${liveKcal} kcal</div>
+                    <div id="cardio-end-clock" class="text-xs muted tabular" style="font-size:11px;">🔔 Fin vers ${endHourText}</div>
+                  </div>
+                </div>
+              </div>
+
+              <div id="cardio-milestone-banner" class="coach-banner badge-success ${c.milestoneBanner ? '' : 'hidden'}" style="font-size:11.5px;">
+                ${escapeHtml(c.milestoneBanner)}
+              </div>
+
+              <div class="chip-row no-scrollbar" style="padding-top:2px;">
+                ${CARDIO_SUMMITS.map(sm => `
+                  <button type="button" class="chip cardio-summit-btn ${c.summitId === sm.id ? 'active' : ''}" data-summit="${sm.id}" style="padding:5px 9px; font-size:11px;">
+                    ${sm.icon} ${sm.name} (${sm.heightM}m)
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          ` : `
+            <!-- MODE CHRONO VISIBLE CLASSIQUE + MINI BARRE ASCENSION -->
+            <div class="ring-wrap">
+              <svg class="ring-svg" viewBox="0 0 200 200">
+                <circle cx="100" cy="100" r="88" fill="none" stroke="var(--border)" stroke-width="11"></circle>
+                <circle id="cardio-ring" cx="100" cy="100" r="88" fill="none" stroke="var(--primary)" stroke-width="11" stroke-linecap="round" stroke-dasharray="552.92" stroke-dashoffset="0" class="ring-progress"></circle>
+              </svg>
+              <div class="ring-center">
+                <div id="cardio-clock" class="ring-time tabular">${formatClock(Math.ceil(c.remainingSec))}</div>
+                <div id="cardio-live-kcal" class="text-primary tabular" style="font-size:15px; font-weight:900; margin-top:6px;">${liveKcal} kcal brûlées</div>
+                <div id="cardio-climb-mini" class="text-xs muted tabular" style="margin-top:3px;">⛰️ +${climbM} m · ${summit.icon} ${summitPct}%</div>
+              </div>
+            </div>
+            <div class="text-xs muted tabular">Objectif ~${estTotalKcal} kcal · 🔔 Fin vers ${endHourText}</div>
+          `}
+
+          <!-- RÉGLAGES EN DIRECT (PENTE · VITESSE · DURÉE) -->
           ${cf.id === 'treadmill_incline' ? `
-            <div class="grid-3">
-              <div class="subpanel" style="padding:8px;"><div class="text-xs muted">Inclinaison</div><div class="tabular" style="font-size:16px; font-weight:900;">${c.incline} %</div></div>
-              <div class="subpanel" style="padding:8px;"><div class="text-xs muted">Vitesse</div><div class="tabular" style="font-size:16px; font-weight:900;">${c.speedKmh.toFixed(1)} km/h</div></div>
-              <div class="subpanel" style="padding:8px;"><div class="text-xs muted">Rythme</div><div class="tabular text-primary" style="font-size:15px; font-weight:900;">${c.kcalPerMin.toFixed(1)} /min</div></div>
+            <div class="grid-3" style="gap:6px;">
+              <div class="subpanel" style="padding:7px 5px;">
+                <div class="text-xs muted" style="font-size:10px;">Pente</div>
+                <div class="row-between" style="margin-top:3px; gap:2px;">
+                  <button id="btn-c-inc-m" type="button" class="stepper-btn" style="width:24px; height:24px; font-size:13px;">−</button>
+                  <span class="tabular" style="font-size:13px; font-weight:900;">${c.incline}%</span>
+                  <button id="btn-c-inc-p" type="button" class="stepper-btn" style="width:24px; height:24px; font-size:13px;">+</button>
+                </div>
+              </div>
+              <div class="subpanel" style="padding:7px 5px;">
+                <div class="text-xs muted" style="font-size:10px;">Vitesse</div>
+                <div class="row-between" style="margin-top:3px; gap:2px;">
+                  <button id="btn-c-spd-m" type="button" class="stepper-btn" style="width:24px; height:24px; font-size:13px;">−</button>
+                  <span class="tabular" style="font-size:13px; font-weight:900;">${c.speedKmh.toFixed(1)}</span>
+                  <button id="btn-c-spd-p" type="button" class="stepper-btn" style="width:24px; height:24px; font-size:13px;">+</button>
+                </div>
+              </div>
+              <div class="subpanel" style="padding:7px 5px;">
+                <div class="text-xs muted" style="font-size:10px;">Durée</div>
+                <div class="row-between" style="margin-top:3px; gap:2px;">
+                  <button id="btn-c-dur-m" type="button" class="stepper-btn" style="width:24px; height:24px; font-size:13px;">−</button>
+                  <span class="tabular" style="font-size:13px; font-weight:900;">${Math.round(c.totalSec / 60)}m</span>
+                  <button id="btn-c-dur-p" type="button" class="stepper-btn" style="width:24px; height:24px; font-size:13px;">+</button>
+                </div>
+              </div>
             </div>
           ` : ''}
 
           <div class="grid-2">
-            <button id="btn-cardio-pause" type="button" class="btn btn-secondary">Pause</button>
+            <button id="btn-cardio-pause" type="button" class="btn btn-secondary">${c.paused ? '▶ Reprendre' : '⏸ Pause'}</button>
             <button id="btn-cardio-finish" type="button" class="btn btn-success">Terminer & Valider ✓</button>
           </div>
+        </section>
+
+        <!-- 2. MODE VIDÉO / PODCAST LIBRE + ALARME DE FIN (SANS SURVEILLER LE CHRONO) -->
+        <section class="card card-compact stack-sm cardio-video-card">
+          <div class="row-between" style="gap:6px;">
+            <div>
+              <div class="eyebrow" style="color:#7dd3fc;">🎬 Mode Vidéo & Podcast · 0 ennui</div>
+              <div class="text-xs muted" style="font-size:11px;">Regarde une vidéo pendant la marche : FORGE continue et sonne vers <strong id="cardio-end-clock-2" class="tabular">${endHourText}</strong>.</div>
+            </div>
+            <button id="btn-cardio-notif" type="button" class="badge ${c.notifEnabled ? 'badge-success' : ''}" style="cursor:pointer; flex-shrink:0;">
+              ${c.notifEnabled ? '🔔 Alerte ON' : '🔔 Alerte'}
+            </button>
+          </div>
+
+          <div class="grid-2" style="gap:6px;">
+            <a href="https://m.youtube.com" target="_blank" rel="noopener noreferrer" class="btn-ghost" style="padding:9px 8px; font-size:11.5px; text-align:center; text-decoration:none; border-color:rgba(229,57,53,0.45); color:#fca5a5;">
+              ▶️ Ouvrir YouTube
+            </a>
+            <a href="https://music.youtube.com/podcasts" target="_blank" rel="noopener noreferrer" class="btn-ghost" style="padding:9px 8px; font-size:11.5px; text-align:center; text-decoration:none; border-color:rgba(167,139,250,0.45); color:#ddd6fe;">
+              🎙️ Podcasts / YT Music
+            </a>
+          </div>
+
+          <button id="btn-toggle-cardio-embed" type="button" class="btn-ghost" style="padding:8px; font-size:11.5px; width:100%;">
+            ${c.videoPanelOpen ? '▲ Masquer le lecteur vidéo intégré' : '📺 Regarder une vidéo YouTube ici (sur cet écran)'}
+          </button>
+
+          ${c.videoPanelOpen ? `
+            <div class="subpanel stack-sm" style="padding:9px;">
+              <div style="display:flex; gap:6px;">
+                <input id="input-cardio-yt" type="url" class="form-input" style="padding:7px 9px; font-size:12px; flex:1;" placeholder="Colle un lien vidéo YouTube (docu, match, podcast…)" />
+                <button id="btn-load-cardio-yt" type="button" class="btn btn-primary" style="padding:7px 11px; font-size:11.5px; white-space:nowrap;">▶ Lire</button>
+              </div>
+              ${c.embedVideoId ? `
+                <div class="cardio-yt-wrap">
+                  <iframe
+                    src="https://www.youtube-nocookie.com/embed/${escapeHtml(c.embedVideoId)}?autoplay=1&rel=0"
+                    title="Vidéo pendant la marche"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowfullscreen
+                    style="width:100%; height:100%; border:0;"></iframe>
+                </div>
+              ` : `
+                <div class="text-xs muted" style="font-size:11px;">
+                  Astuce : colle un lien YouTube pour regarder directement au-dessus de ton ascension, ou clique sur <strong>▶️ Ouvrir YouTube</strong> (0 pub si tu as YouTube Premium) — ton chrono continue exactement à l’heure en arrière-plan !
+                </div>
+              `}
+            </div>
+          ` : ''}
         </section>
 
         <div id="cardio-active-demo"></div>
@@ -3160,9 +3402,91 @@
       alt: cf.name
     });
 
+    const toggleHideBtn = document.getElementById('btn-toggle-hide-time');
+    if (toggleHideBtn) {
+      toggleHideBtn.addEventListener('click', () => {
+        activeCardio.hideTime = !activeCardio.hideTime;
+        renderCardioActiveView();
+      });
+    }
+
+    document.querySelectorAll('.cardio-summit-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeCardio.summitId = btn.dataset.summit;
+        activeCardio.milestoneBanner = '';
+        renderCardioActiveView();
+      });
+    });
+
+    // Live incline / speed / duration controls
+    const updateTreadmillSettings = () => {
+      activeCardio.kcalPerMin = calcCardioKcalPerMin(activeCardio.cardio.id, activeCardio.incline, activeCardio.speedKmh);
+      finisherSelection.incline = activeCardio.incline;
+      finisherSelection.speedKmh = activeCardio.speedKmh;
+      finisherSelection.durationMin = Math.round(activeCardio.totalSec / 60);
+      headerSubtitleEl.textContent = `Inclinaison ${activeCardio.incline}% · ${activeCardio.speedKmh.toFixed(1)} km/h`;
+      renderCardioActiveView();
+    };
+    const incM = document.getElementById('btn-c-inc-m');
+    const incP = document.getElementById('btn-c-inc-p');
+    const spdM = document.getElementById('btn-c-spd-m');
+    const spdP = document.getElementById('btn-c-spd-p');
+    const durM = document.getElementById('btn-c-dur-m');
+    const durP = document.getElementById('btn-c-dur-p');
+    if (incM) incM.addEventListener('click', () => { activeCardio.incline = Math.max(1, activeCardio.incline - 1); updateTreadmillSettings(); });
+    if (incP) incP.addEventListener('click', () => { activeCardio.incline = Math.min(20, activeCardio.incline + 1); updateTreadmillSettings(); });
+    if (spdM) spdM.addEventListener('click', () => { activeCardio.speedKmh = Math.max(2.0, +(activeCardio.speedKmh - 0.5).toFixed(1)); updateTreadmillSettings(); });
+    if (spdP) spdP.addEventListener('click', () => { activeCardio.speedKmh = Math.min(9.0, +(activeCardio.speedKmh + 0.5).toFixed(1)); updateTreadmillSettings(); });
+    if (durM) durM.addEventListener('click', () => {
+      activeCardio.totalSec = Math.max(Math.ceil(activeCardio.elapsedSec) + 60, activeCardio.totalSec - 300);
+      activeCardio.remainingSec = Math.max(0, activeCardio.totalSec - activeCardio.elapsedSec);
+      updateTreadmillSettings();
+    });
+    if (durP) durP.addEventListener('click', () => {
+      activeCardio.totalSec = Math.min(90 * 60, activeCardio.totalSec + 300);
+      activeCardio.remainingSec = Math.max(0, activeCardio.totalSec - activeCardio.elapsedSec);
+      updateTreadmillSettings();
+    });
+
+    // Video / Podcast & Notification alarm bindings
+    const notifBtn = document.getElementById('btn-cardio-notif');
+    if (notifBtn) {
+      notifBtn.addEventListener('click', async () => {
+        if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
+          try {
+            const perm = await Notification.requestPermission();
+            activeCardio.notifEnabled = perm === 'granted';
+          } catch (e) {}
+        } else {
+          activeCardio.notifEnabled = !activeCardio.notifEnabled;
+        }
+        renderCardioActiveView();
+      });
+    }
+
+    const toggleVidBtn = document.getElementById('btn-toggle-cardio-embed');
+    if (toggleVidBtn) {
+      toggleVidBtn.addEventListener('click', () => {
+        activeCardio.videoPanelOpen = !activeCardio.videoPanelOpen;
+        renderCardioActiveView();
+      });
+    }
+
+    const loadYtBtn = document.getElementById('btn-load-cardio-yt');
+    if (loadYtBtn) {
+      loadYtBtn.addEventListener('click', () => {
+        const vid = extractYoutubeVideoId(document.getElementById('input-cardio-yt')?.value || '');
+        if (vid) {
+          activeCardio.embedVideoId = vid;
+          renderCardioActiveView();
+        }
+      });
+    }
+
     document.getElementById('btn-cardio-pause').addEventListener('click', (e) => {
       activeCardio.paused = !activeCardio.paused;
-      e.currentTarget.textContent = activeCardio.paused ? 'Reprendre' : 'Pause';
+      activeCardio.lastTickMs = Date.now();
+      e.currentTarget.textContent = activeCardio.paused ? '▶ Reprendre' : '⏸ Pause';
     });
     document.getElementById('btn-cardio-finish').addEventListener('click', completeCardioSession);
     updateCardioLiveDom();
@@ -3171,11 +3495,46 @@
   function updateCardioLiveDom() {
     if (!activeCardio) return;
     const c = activeCardio;
+    const summit = CARDIO_SUMMITS.find(s => s.id === c.summitId) || CARDIO_SUMMITS[0];
+    const climbM = Math.round(c.climbedMeters);
+    const summitPct = Math.min(100, Math.round((c.climbedMeters / summit.heightM) * 100));
+    const nextMs = summit.milestones.find(ms => c.climbedMeters < ms.m) || summit.milestones[summit.milestones.length - 1];
+    const liveKcal = Math.round(c.burnedKcal);
+    const endClock = formatEndClock(c.remainingSec * 1000);
+
     const clockEl = document.getElementById('cardio-clock');
     const kcalEl = document.getElementById('cardio-live-kcal');
     const ringEl = document.getElementById('cardio-ring');
-    if (clockEl) clockEl.textContent = formatClock(c.remainingSec);
-    if (kcalEl) kcalEl.textContent = `${Math.round((c.elapsedSec / 60) * c.kcalPerMin)} kcal brûlées`;
+    const climbMiniEl = document.getElementById('cardio-climb-mini');
+    const climbValEl = document.getElementById('cardio-climb-val');
+    const summitPctEl = document.getElementById('cardio-summit-pct');
+    const nextMsEl = document.getElementById('cardio-next-ms');
+    const lineEl = document.getElementById('cardio-summit-line');
+    const dotEl = document.getElementById('cardio-summit-dot');
+    const msBannerEl = document.getElementById('cardio-milestone-banner');
+    const endClockEl = document.getElementById('cardio-end-clock');
+    const endClock2El = document.getElementById('cardio-end-clock-2');
+
+    if (clockEl) clockEl.textContent = formatClock(Math.ceil(c.remainingSec));
+    if (kcalEl) kcalEl.textContent = c.hideTime ? `${liveKcal} kcal` : `${liveKcal} kcal brûlées`;
+    if (climbMiniEl) climbMiniEl.textContent = `⛰️ +${climbM} m · ${summit.icon} ${summitPct}%`;
+    if (climbValEl) climbValEl.innerHTML = `+${climbM} m <span class="text-xs muted" style="font-weight:700;">D+</span>`;
+    if (summitPctEl) summitPctEl.textContent = `${summitPct}%`;
+    if (nextMsEl) nextMsEl.innerHTML = `Prochain palier : <strong>${escapeHtml(nextMs.label)}</strong>`;
+    if (endClockEl) endClockEl.textContent = `🔔 Fin vers ${endClock}`;
+    if (endClock2El) endClock2El.textContent = endClock;
+    if (msBannerEl && c.milestoneBanner) {
+      msBannerEl.textContent = c.milestoneBanner;
+      msBannerEl.classList.remove('hidden');
+    }
+    if (lineEl && dotEl) {
+      const dotX = (18 + (summitPct / 100) * 264).toFixed(1);
+      const dotY = (82 - (summitPct / 100) * 62).toFixed(1);
+      lineEl.setAttribute('x2', dotX);
+      lineEl.setAttribute('y2', dotY);
+      dotEl.setAttribute('cx', dotX);
+      dotEl.setAttribute('cy', dotY);
+    }
     if (ringEl) {
       const ratio = c.totalSec > 0 ? c.remainingSec / c.totalSec : 0;
       ringEl.style.strokeDashoffset = (RING_CIRCUMFERENCE * (1 - Math.max(0, Math.min(1, ratio)))).toFixed(2);
@@ -3184,14 +3543,16 @@
 
   function completeCardioSession() {
     if (!activeCardio) return;
+    syncCardioClock(activeCardio);
     clearInterval(activeCardio.intervalId);
     const c = activeCardio;
     const minsDone = Math.max(1, c.elapsedSec / 60);
-    const cardioKcal = Math.round(minsDone * c.kcalPerMin);
+    const cardioKcal = Math.round(c.burnedKcal || (minsDone * c.kcalPerMin));
+    const climbM = Math.round(c.climbedMeters || 0);
     const label = c.cardio.id === 'treadmill_incline'
-      ? `Tapis ${c.incline}% · ${c.speedKmh.toFixed(1)} km/h (${Math.round(minsDone)} min)`
+      ? `Tapis ${c.incline}% · ${c.speedKmh.toFixed(1)} km/h (+${climbM} m D+ · ${Math.round(minsDone)} min)`
       : `${c.cardio.name} (${Math.round(minsDone)} min)`;
-    const res = { label, durationSec: Math.max(60, c.elapsedSec), kcal: cardioKcal, standalone: c.standalone };
+    const res = { label, durationSec: Math.max(60, Math.round(c.elapsedSec)), kcal: cardioKcal, standalone: c.standalone };
     activeCardio = null;
     finishAllAndShowSummary(res);
   }
@@ -4710,6 +5071,15 @@
       }).catch(() => {});
     });
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && activeCardio && !activeCardio.paused) {
+      syncCardioClock(activeCardio);
+      checkCardioSummitMilestones(activeCardio);
+      updateCardioLiveDom();
+      if (activeCardio.remainingSec <= 0) completeCardioSession();
+    }
+  });
 
   updateAudioButtons();
   renderPlaylistsList();
