@@ -36,10 +36,18 @@ window.FORGE_EXTRAS = (() => {
     burn: ['squat', 'barbell_row', 'incline_db_press', 'lunges', 'lat_pulldown', 'overhead_press', 'biceps_curl']
   };
 
+  const BONUS_STYLES = [
+    { id: 'pro', label: '⚡ Mix Pro' },
+    { id: 'drop_set', label: '🔥 Drop Set' },
+    { id: 'pyramid_up', label: '📈 Pyramidal' },
+    { id: 'reverse_pyramid', label: '📉 Dégressif' }
+  ];
+
   let bonusUi = {
     open: false,
     focus: 'smart',
     durationMin: 35,
+    style: 'pro',
     seed: 0,
     previewPlan: null
   };
@@ -82,6 +90,9 @@ window.FORGE_EXTRAS = (() => {
       lower: { title: 'Séance Bonus — Jambes & Fessiers', focus: 'Quadriceps · Fessiers · Ischios', met: 6.1 }
     }[chosenFocus] || { title: 'Séance Bonus · Jour de repos', focus: 'Musculation libre 3D', met: 5.6 };
 
+    const styleMode = bonusUi.style || 'pro';
+    const proCycle = ['pyramid_up', 'reverse_pyramid', 'pyramid_full', 'drop_set', 'drop_set'];
+
     return {
       id: `bonus_wknd_${Date.now()}`,
       isBonus: true,
@@ -96,11 +107,14 @@ window.FORGE_EXTRAS = (() => {
       restLabel: `${Math.round(durCfg.restSec / 60)} min`,
       metStrength: focusMeta.met,
       coachNote,
-      exercises: picked.map(exId => ({
+      exercises: picked.map((exId, idx) => ({
         exerciseId: exId,
         sets: durCfg.sets,
         reps: chosenFocus === 'burn' ? '12–15' : '10–12',
-        restSec: durCfg.restSec
+        restSec: durCfg.restSec,
+        forcedMode: styleMode === 'pro'
+          ? (EXERCISES && EXERCISES[exId] && EXERCISES[exId].defaultMode) || proCycle[idx % proCycle.length]
+          : styleMode
       }))
     };
   }
@@ -110,6 +124,7 @@ window.FORGE_EXTRAS = (() => {
       bonusUi.previewPlan = generateBonusPlan(appState, EXERCISES);
     }
     const plan = bonusUi.previewPlan;
+    const schemeLabels = (window.MASSEPRO_DATA && window.MASSEPRO_DATA.SCHEME_LABELS) || {};
 
     return `
       <section class="card stack-md" style="border-color:rgba(168,85,247,0.45); background:linear-gradient(180deg, rgba(168,85,247,0.1), var(--bg-elevated));">
@@ -150,6 +165,15 @@ window.FORGE_EXTRAS = (() => {
               `).join('')}
             </div>
 
+            <div class="text-xs muted" style="font-weight:700; margin-top:4px;">3. Méthode d’intensité</div>
+            <div style="display:flex; flex-wrap:wrap; gap:5px;">
+              ${BONUS_STYLES.map(st => `
+                <button type="button" class="chip bonus-style-btn ${bonusUi.style === st.id ? 'active' : ''}" data-bstyle="${st.id}" style="padding:5px 8px; font-size:10.5px;">
+                  ${st.label}
+                </button>
+              `).join('')}
+            </div>
+
             ${plan ? `
               <div class="coach-banner" style="background:rgba(168,85,247,0.14); border:1px solid rgba(168,85,247,0.35); color:#e9d5ff; font-size:11.5px; margin-top:4px;">
                 ${escapeHtml(plan.coachNote)}
@@ -164,12 +188,13 @@ window.FORGE_EXTRAS = (() => {
                   const ex = EXERCISES[item.exerciseId];
                   const pref = getExPref ? getExPref(item.exerciseId, item.restSec) : null;
                   const img = pref && pref.variant ? pref.variant.img : (ex && ex.variants[0] ? ex.variants[0].img : '');
+                  const mLabel = (schemeLabels[item.forcedMode] && schemeLabels[item.forcedMode].short) || '';
                   return `
                     <div style="display:flex; align-items:center; gap:9px;">
                       ${img ? `<img src="${img}" alt="${escapeHtml(ex ? ex.name : '')}" class="exo-thumb" style="width:52px; height:36px;" loading="lazy" />` : ''}
                       <div class="min-w-0" style="flex:1;">
                         <div class="text-xs truncate" style="font-weight:800;">${i + 1}. ${escapeHtml(ex ? ex.name : item.exerciseId)}</div>
-                        <div class="text-xs muted">${item.sets} × ${item.reps} · repos ${item.restSec} s</div>
+                        <div class="text-xs muted">${mLabel ? `<strong style="color:#c084fc;">${escapeHtml(mLabel)}</strong> · ` : ''}${item.sets} × ${item.reps} · repos ${item.restSec} s</div>
                       </div>
                     </div>
                   `;
@@ -208,6 +233,14 @@ window.FORGE_EXTRAS = (() => {
     document.querySelectorAll('.bonus-foc-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         bonusUi.focus = btn.dataset.bfoc || 'smart';
+        bonusUi.previewPlan = generateBonusPlan(ctx.appState, ctx.EXERCISES);
+        ctx.rerenderToday();
+      });
+    });
+
+    document.querySelectorAll('.bonus-style-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        bonusUi.style = btn.dataset.bstyle || 'pro';
         bonusUi.previewPlan = generateBonusPlan(ctx.appState, ctx.EXERCISES);
         ctx.rerenderToday();
       });
@@ -295,6 +328,14 @@ window.FORGE_EXTRAS = (() => {
       ? `${(rec.totalVolumeKg / 1000).toFixed(1).replace('.', ',')} t`
       : `${rec.totalVolumeKg} kg`;
 
+    const gradePalette = {
+      'S': { bg: 'rgba(250,204,21,0.18)', brd: 'rgba(250,204,21,0.6)', fg: '#fde047' },
+      'A+': { bg: 'rgba(34,197,94,0.18)', brd: 'rgba(34,197,94,0.55)', fg: '#4ade80' },
+      'A': { bg: 'rgba(34,197,94,0.16)', brd: 'rgba(34,197,94,0.5)', fg: '#4ade80' },
+      'B+': { bg: 'rgba(245,158,11,0.18)', brd: 'rgba(245,158,11,0.55)', fg: '#fbbf24' },
+      'B': { bg: 'rgba(56,189,248,0.18)', brd: 'rgba(56,189,248,0.55)', fg: '#7dd3fc' }
+    }[rec.grade] || { bg: 'rgba(148,163,184,0.14)', brd: 'rgba(148,163,184,0.35)', fg: '#cbd5e1' };
+
     return `
       <section class="card stack-sm" style="border-color:rgba(229,57,53,0.45); background:linear-gradient(145deg, rgba(229,57,53,0.12), var(--bg-elevated) 60%);">
         <div class="row-between">
@@ -302,8 +343,9 @@ window.FORGE_EXTRAS = (() => {
             <div class="eyebrow text-primary">🏆 Bilan de la Semaine (7 derniers jours)</div>
             <div class="h3" style="margin-top:2px;">${escapeHtml(rec.gradeLabel)}</div>
           </div>
-          <div style="width:44px; height:44px; border-radius:12px; display:flex; align-items:center; justify-content:center; font-size:20px; font-weight:900; background:rgba(229,57,53,0.2); border:1px solid rgba(229,57,53,0.55); color:#ff6b6b;">
-            ${rec.grade}
+          <div title="Note hebdomadaire basée sur tes séances faites (B → B+ → A → A+ → S)" style="min-width:50px; padding:4px 7px; border-radius:12px; display:flex; flex-direction:column; align-items:center; justify-content:center; background:${gradePalette.bg}; border:1px solid ${gradePalette.brd}; color:${gradePalette.fg}; flex-shrink:0;">
+            <span style="font-size:8.5px; font-weight:800; letter-spacing:0.08em; opacity:0.85; line-height:1;">NOTE</span>
+            <span style="font-size:19px; font-weight:900; line-height:1.15;">${rec.grade}</span>
           </div>
         </div>
 
@@ -1158,6 +1200,144 @@ window.FORGE_EXTRAS = (() => {
     updateBreathDom();
   }
 
+  /* ============================================================
+     6. VRAIES NOTIFICATIONS SYSTÈME ANDROID PWA (Service Worker)
+     ============================================================ */
+  async function sendNativeNotification(title, body, opts = {}) {
+    if (typeof Notification === 'undefined') {
+      return { ok: false, reason: 'unsupported', msg: 'Ce navigateur ne supporte pas les notifications.' };
+    }
+    if (Notification.permission !== 'granted') {
+      return {
+        ok: false,
+        reason: Notification.permission === 'denied' ? 'denied' : 'default',
+        msg: Notification.permission === 'denied'
+          ? 'Notifications bloquées dans Android : Paramètres → Applis → FORGE (ou Chrome) → Notifications → Autoriser.'
+          : 'Clique d’abord sur « 🔔 Notif » pour autoriser les alertes.'
+      };
+    }
+
+    const notifOptions = {
+      body: String(body || ''),
+      icon: './assets/icons/icon-192.png?v=8',
+      badge: './assets/icons/icon-192.png?v=8',
+      vibrate: opts.vibrate || [180, 80, 180],
+      tag: opts.tag || 'forge-alert',
+      renotify: opts.renotify !== false,
+      silent: false,
+      data: { url: opts.url || './' }
+    };
+
+    // Priority 1: Service Worker showNotification (REQUIRED on Android Chrome & installed WebAPK)
+    if ('serviceWorker' in navigator) {
+      try {
+        const reg = await Promise.race([
+          navigator.serviceWorker.ready,
+          new Promise((_, rej) => setTimeout(() => rej(new Error('sw_timeout')), 2500))
+        ]);
+        if (reg && typeof reg.showNotification === 'function') {
+          await reg.showNotification(title, notifOptions);
+          return { ok: true, via: 'sw' };
+        }
+      } catch (_) {}
+    }
+
+    // Priority 2: Desktop fallback
+    try {
+      new Notification(title, {
+        body: notifOptions.body,
+        icon: notifOptions.icon,
+        tag: notifOptions.tag
+      });
+      return { ok: true, via: 'window' };
+    } catch (err) {
+      return { ok: false, reason: 'error', msg: `Impossible d’afficher la notification (${err?.message || 'erreur'}).` };
+    }
+  }
+
+  async function requestNativeNotificationPermission() {
+    if (typeof Notification === 'undefined') {
+      return { granted: false, status: 'unsupported', msg: 'Navigateur non compatible avec les notifications.' };
+    }
+    if (Notification.permission === 'granted') {
+      return { granted: true, status: 'granted', msg: 'Notifications autorisées.' };
+    }
+    if (Notification.permission === 'denied') {
+      return {
+        granted: false,
+        status: 'denied',
+        msg: 'Bloqué par Android/Chrome : ouvre Paramètres du téléphone → Applis → FORGE → Notifications → Autoriser.'
+      };
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      return {
+        granted: perm === 'granted',
+        status: perm,
+        msg: perm === 'granted'
+          ? 'Notifications activées !'
+          : 'Autorisation refusée — tu peux l’activer dans les paramètres Android.'
+      };
+    } catch (_) {
+      return { granted: false, status: 'error', msg: 'Impossible de demander la permission.' };
+    }
+  }
+
+  function downloadHydrationCalendarIcs(intervalMin = 90) {
+    // Creates a daily repeating calendar reminder pack (10h, 12h, 14h30, 17h, 19h30) so Android notifies even when the PWA is 100% closed
+    const slots = intervalMin <= 60
+      ? [9, 10, 11, 12, 14, 16, 18, 20]
+      : intervalMin <= 90
+        ? [9, 11, 13, 15, 17, 19, 21]
+        : [10, 12, 15, 18, 20];
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    const stamp = `${y}${m}${d}T080000Z`;
+    const events = slots.map((hr, i) => {
+      const hh = String(hr).padStart(2, '0');
+      const hhEnd = String(hr).padStart(2, '0');
+      return [
+        'BEGIN:VEVENT',
+        `UID:forge-water-${hr}-${Date.now()}@forge.app`,
+        `DTSTAMP:${stamp}`,
+        `DTSTART:${y}${m}${d}T${hh}0000`,
+        `DTEND:${y}${m}${d}T${hhEnd}0500`,
+        'RRULE:FREQ=DAILY',
+        'SUMMARY:💧 FORGE — Bois 250 ml d’eau',
+        'DESCRIPTION:Hydratation FORGE · Garde ton métabolisme et ton jeûne au top !',
+        'BEGIN:VALARM',
+        'TRIGGER:PT0M',
+        'ACTION:DISPLAY',
+        'DESCRIPTION:💧 FORGE — Pense à boire un verre d’eau !',
+        'END:VALARM',
+        'END:VEVENT'
+      ].join('\r\n');
+    }).join('\r\n');
+
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//FORGE//Hydratation//FR',
+      'CALSCALE:GREGORIAN',
+      events,
+      'END:VCALENDAR'
+    ].join('\r\n');
+
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'FORGE-rappels-eau.ics';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 600);
+  }
+
   return {
     generateBonusPlan,
     renderWeekendBonusCard,
@@ -1175,6 +1355,9 @@ window.FORGE_EXTRAS = (() => {
     BREATH_PROTOCOLS,
     renderBreathCard,
     bindBreathEvents,
-    stopBreathTimer
+    stopBreathTimer,
+    sendNativeNotification,
+    requestNativeNotificationPermission,
+    downloadHydrationCalendarIcs
   };
 })();

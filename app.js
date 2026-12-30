@@ -59,6 +59,15 @@
     if (window.FORGE_NUTRITION) window.FORGE_NUTRITION.ensureNutritionState(st);
     if (window.FORGE_ROUTINE) window.FORGE_ROUTINE.ensureRoutineState(st);
     if (window.FORGE_RECOVERY) window.FORGE_RECOVERY.ensureRecoveryState(st);
+    if (!st.proSchemesV28Applied) {
+      Object.entries(st.exPrefs || {}).forEach(([exId, pref]) => {
+        const ex = EXERCISES[exId];
+        if (ex && pref && pref.mode === 'pyramid_up' && ex.defaultMode && ex.defaultMode !== 'pyramid_up') {
+          pref.mode = ex.defaultMode;
+        }
+      });
+      st.proSchemesV28Applied = true;
+    }
     return st;
   }
 
@@ -512,6 +521,47 @@
     const isVolume = baseRepsLabel.includes('10');
 
     const sets = [];
+    if (mode === 'drop_set') {
+      const workSets = Math.max(2, numSets);
+      const baseReps = isVolume ? 12 : 10;
+      for (let i = 0; i < workSets; i++) {
+        sets.push({
+          weight: +w0.toFixed(1),
+          reps: baseReps,
+          targetReps: baseReps,
+          role: i === workSets - 1 ? 'Top Set → Drop' : 'Travail',
+          done: false,
+          rpe: 'ok',
+          isDrop: false
+        });
+      }
+      const drop1W = w0 > 0 ? Math.max(step, roundToStep(w0 * 0.75, step)) : 0;
+      const drop2W = w0 > 0 ? Math.max(step, roundToStep(w0 * 0.55, step)) : 0;
+      sets.push({
+        weight: +(drop1W >= w0 && w0 > step ? +(w0 - step).toFixed(1) : drop1W).toFixed(1),
+        reps: baseReps,
+        targetReps: baseReps,
+        role: '🔥 Drop −25 % (0 s)',
+        done: false,
+        rpe: 'ok',
+        isDrop: true,
+        dropPct: 25
+      });
+      sets.push({
+        weight: +(drop2W >= sets[sets.length - 1].weight && sets[sets.length - 1].weight > step
+          ? +(sets[sets.length - 1].weight - step).toFixed(1)
+          : drop2W).toFixed(1),
+        reps: baseReps + 2,
+        targetReps: baseReps + 2,
+        role: '🔥 Drop −45 % (échec)',
+        done: false,
+        rpe: 'ok',
+        isDrop: true,
+        dropPct: 45
+      });
+      return sets;
+    }
+
     for (let i = 0; i < numSets; i++) {
       let targetW = w0;
       let targetReps = isVolume ? 12 : 8;
@@ -553,7 +603,7 @@
         role = 'Série fixe';
       }
 
-      sets.push({ weight: +targetW.toFixed(1), reps: targetReps, targetReps, role, done: false, rpe: 'ok' });
+      sets.push({ weight: +targetW.toFixed(1), reps: targetReps, targetReps, role, done: false, rpe: 'ok', isDrop: false });
     }
     return sets;
   }
@@ -1412,21 +1462,29 @@
           </div>
         ` : ''}
 
-        <!-- 7-Day Selector Strip + Décaler un jour -->
+        <!-- 7-Day Real Dates Selector Strip + Décaler un jour -->
         <div class="stack-sm" style="gap:6px;">
           <div class="day-strip">
-            ${weekPlan.map(d => {
-              const sel = d.dayIndex === selectedDayIndex;
-              const tod = d.dayIndex === todayJsDay;
-              const done = d.type === 'workout' && Boolean(appState.completedThisWeek[d.id]);
-              const isSwapSrc = swapModeOpen && swapSourceDay === d.dayIndex;
-              return `
-                <button type="button" data-day="${d.dayIndex}" class="day-pill ${sel ? 'is-selected' : ''} ${tod ? 'is-today' : ''} ${done ? 'is-done' : ''} ${d.type === 'rest' ? 'is-rest' : ''} ${isSwapSrc ? 'swap-source' : ''}">
-                  <span>${d.shortDay}</span>
-                  <span style="font-size:10px; line-height:1;">${done ? '✓' : d.type === 'rest' ? '·' : '●'}</span>
-                </button>
-              `;
-            }).join('')}
+            ${(() => {
+              const nowDate = new Date();
+              const jsDow = nowDate.getDay();
+              const mondayOffset = jsDow === 0 ? -6 : 1 - jsDow;
+              const mondayDate = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() + mondayOffset);
+              return weekPlan.map((d, idx) => {
+                const pillDate = new Date(mondayDate.getFullYear(), mondayDate.getMonth(), mondayDate.getDate() + idx);
+                const sel = d.dayIndex === selectedDayIndex;
+                const tod = d.dayIndex === todayJsDay;
+                const done = d.type === 'workout' && Boolean(appState.completedThisWeek[d.id]);
+                const isSwapSrc = swapModeOpen && swapSourceDay === d.dayIndex;
+                return `
+                  <button type="button" data-day="${d.dayIndex}" class="day-pill ${sel ? 'is-selected' : ''} ${tod ? 'is-today' : ''} ${done ? 'is-done' : ''} ${d.type === 'rest' ? 'is-rest' : ''} ${isSwapSrc ? 'swap-source' : ''}">
+                    <span style="font-size:10px; opacity:${sel ? '0.92' : '0.72'};">${d.shortDay}</span>
+                    <span class="day-num">${pillDate.getDate()}</span>
+                    <span style="font-size:9px; line-height:1; color:${done ? '#4ade80' : sel ? '#fff' : d.type === 'rest' ? 'rgba(148,158,171,0.45)' : 'var(--ember)'};">${done ? '✓' : d.type === 'rest' ? '·' : '●'}</span>
+                  </button>
+                `;
+              }).join('');
+            })()}
           </div>
           <div class="row-between" style="padding:0 2px; gap:6px;">
             <span class="text-xs muted" style="font-size:11px;">
@@ -1434,7 +1492,7 @@
                 ? (swapSourceDay === null
                     ? '🔀 Touche le <strong>1er jour</strong> à déplacer…'
                     : '🔀 Touche maintenant le <strong>2e jour</strong> pour échanger !')
-                : (hasWeekSwaps() ? '📅 Planning de la semaine décalé' : 'Planning de la semaine')}
+                : (hasWeekSwaps() ? '📅 Planning de la semaine décalé' : 'Cette semaine')}
             </span>
             <div style="display:flex; gap:5px; flex-shrink:0;">
               ${hasWeekSwaps() ? `<button id="btn-reset-day-swaps" type="button" class="btn-ghost muted" style="padding:3px 7px; font-size:10.5px;">↺ Normal</button>` : ''}
@@ -1448,6 +1506,79 @@
         ${dayObj.type === 'workout'
           ? renderWorkoutDayBody(dayObj, isRealToday, estTreadmillKcal, greetingName)
           : renderRestDayBody(dayObj, isRealToday, estTreadmillKcal, estAbsKcal)}
+
+        <!-- 3 EXPRESS ACTIVITY RINGS (Apple Watch / WHOOP style) -->
+        ${(() => {
+          const rState = window.FORGE_ROUTINE ? window.FORGE_ROUTINE.ensureRoutineState(appState) : null;
+          const wGoalMl = window.FORGE_ROUTINE ? window.FORGE_ROUTINE.computeWaterGoalMl(appState) : 2500;
+          const wPct = Math.min(100, Math.round(((Number(daily.waterMl) || 0) / wGoalMl) * 100));
+          const stepsToday = rState ? (Number(rState.stepsByDate?.[todayIsoKey()]) || 0) : 0;
+          const stepsGoal = rState ? (Number(rState.stepsGoal) || 8000) : 8000;
+          const sPct = Math.min(100, Math.round((stepsToday / stepsGoal) * 100));
+          const fastActive = Boolean(rState && rState.fasting && rState.fasting.active && rState.fasting.startedAt);
+          const fastElapsedH = fastActive ? Math.max(0, (Date.now() - rState.fasting.startedAt) / 3600000) : 0;
+          const fastGoalH = fastActive ? (Number(rState.fasting.goalHours) || 16) : 16;
+          const fastPct = fastActive ? Math.min(100, Math.round((fastElapsedH / fastGoalH) * 100)) : 0;
+          const wkWorkouts = weekPlan.filter(d => d.type === 'workout');
+          const wkDone = wkWorkouts.filter(w => appState.completedThisWeek[w.id]).length;
+          const wkPct = wkWorkouts.length ? Math.min(100, Math.round((wkDone / wkWorkouts.length) * 100)) : 0;
+          const C = 113.1;
+          const ringSvg = (pct, color, icon) => `
+            <div class="forge-ring-svg-wrap">
+              <svg viewBox="0 0 44 44">
+                <circle cx="22" cy="22" r="18" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3.6" />
+                <circle cx="22" cy="22" r="18" fill="none" stroke="${color}" stroke-width="3.6" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${(C * (1 - pct / 100)).toFixed(1)}" />
+              </svg>
+              <span class="forge-ring-center">${icon}</span>
+            </div>`;
+          return `
+            <section class="forge-rings-card" aria-label="Anneaux express du jour">
+              <button id="btn-ring-water" type="button" class="forge-ring-item" title="Ajouter +250 ml d’eau">
+                ${ringSvg(wPct, '#38bdf8', '💧')}
+                <span class="forge-ring-val tabular">${((Number(daily.waterMl) || 0) / 1000).toFixed(1).replace('.', ',')} L</span>
+                <span class="forge-ring-lbl">+250 ml</span>
+              </button>
+              <button id="btn-ring-steps" type="button" class="forge-ring-item" title="Ouvrir Routine & Pas">
+                ${ringSvg(sPct, '#a78bfa', '👟')}
+                <span class="forge-ring-val tabular">${stepsToday >= 1000 ? `${(stepsToday / 1000).toFixed(1).replace('.', ',')}k` : stepsToday}</span>
+                <span class="forge-ring-lbl">Pas · ${sPct}%</span>
+              </button>
+              <button id="btn-ring-third" type="button" class="forge-ring-item" title="${fastActive ? 'Suivi Jeûne en direct' : 'Voir Performances'}">
+                ${fastActive ? ringSvg(fastPct, '#fbbf24', '⏳') : ringSvg(wkPct, '#ff6b2b', '🔥')}
+                <span class="forge-ring-val tabular">${fastActive ? `${Math.floor(fastElapsedH)}h/${fastGoalH}h` : `${wkDone}/${wkWorkouts.length}`}</span>
+                <span class="forge-ring-lbl">${fastActive ? 'Jeûne actif' : 'Semaine'}</span>
+              </button>
+            </section>
+          `;
+        })()}
+
+        <!-- 3 LUXURY STUDIO PHOTO QUICK-TILES -->
+        <section class="forge-tiles-grid" aria-label="Accès rapides FORGE">
+          <button id="btn-tile-nutrition" type="button" class="forge-photo-tile">
+            <img src="assets/img/tile_nutrition.webp" alt="Repas" loading="lazy" />
+            <span class="forge-tile-icon">🍽️</span>
+            <div class="forge-tile-meta">
+              <div class="forge-tile-title">Repas</div>
+              <div class="forge-tile-sub">Menus & budget</div>
+            </div>
+          </button>
+          <button id="btn-tile-routine" type="button" class="forge-photo-tile">
+            <img src="assets/img/tile_routine.webp" alt="Jeûne et Récupération" loading="lazy" />
+            <span class="forge-tile-icon">⏳</span>
+            <div class="forge-tile-meta">
+              <div class="forge-tile-title">Routine</div>
+              <div class="forge-tile-sub">Jeûne · Récup · Zen</div>
+            </div>
+          </button>
+          <button id="btn-tile-stats" type="button" class="forge-photo-tile">
+            <img src="assets/img/tile_stats.webp" alt="Performances" loading="lazy" />
+            <span class="forge-tile-icon">📈</span>
+            <div class="forge-tile-meta">
+              <div class="forge-tile-title">Progrès</div>
+              <div class="forge-tile-sub">1RM & Story HD</div>
+            </div>
+          </button>
+        </section>
 
         <!-- Daily Goal Tracker: Weight Goal Gauge + Hydration + 3 Habits + Streak -->
         <section class="card card-compact stack-sm">
@@ -1502,6 +1633,34 @@
         </section>
       </div>
     `;
+
+    const ringWaterBtn = document.getElementById('btn-ring-water');
+    if (ringWaterBtn) {
+      ringWaterBtn.addEventListener('click', () => {
+        daily.waterMl = Math.min(5000, (Number(daily.waterMl) || 0) + 250);
+        if (appState.routine) appState.routine.lastWaterAt = Date.now();
+        markTodayActive();
+        saveState();
+        soundSetDone();
+        renderTodayView();
+      });
+    }
+    const ringStepsBtn = document.getElementById('btn-ring-steps');
+    if (ringStepsBtn) ringStepsBtn.addEventListener('click', renderRoutineView);
+    const ringThirdBtn = document.getElementById('btn-ring-third');
+    if (ringThirdBtn) {
+      ringThirdBtn.addEventListener('click', () => {
+        const fastOn = Boolean(appState.routine && appState.routine.fasting && appState.routine.fasting.active);
+        if (fastOn) renderRoutineView();
+        else renderStatsView();
+      });
+    }
+    const tileNut = document.getElementById('btn-tile-nutrition');
+    if (tileNut) tileNut.addEventListener('click', renderNutritionView);
+    const tileRout = document.getElementById('btn-tile-routine');
+    if (tileRout) tileRout.addEventListener('click', renderRoutineView);
+    const tileStat = document.getElementById('btn-tile-stats');
+    if (tileStat) tileStat.addEventListener('click', renderStatsView);
 
     const resumeBtn = document.getElementById('btn-resume-draft');
     if (resumeBtn) resumeBtn.addEventListener('click', resumeWorkoutDraft);
@@ -1714,93 +1873,94 @@
       : null;
 
     return `
-      <section class="card stack-md">
-        <div class="row-between" style="gap:6px;">
-          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
-            <span class="badge badge-primary">${isRealToday ? `Aujourd’hui${escapeHtml(greetingName)}` : dayObj.dayName}</span>
-            <span class="badge">${dayObj.tag} · ~${effDuration} min</span>
-            ${isDone ? '<button id="btn-uncheck-day" type="button" class="badge badge-success" title="Cliquer pour décocher cette séance">Validée ✓ · ✕</button>' : ''}
-          </div>
-          <button id="btn-toggle-express" type="button" class="express-toggle-btn ${appState.expressMode ? 'active' : ''}" title="Mode Express 30 min (3 séries · 1 min repos)">
-            <span>⚡</span>
-            <span>${appState.expressMode ? 'Express 30m' : 'Express'}</span>
-          </button>
-        </div>
-
-        <div>
-          <h2 class="h2">${dayObj.dayName} — ${dayObj.title}</h2>
-          <p class="text-xs muted" style="margin:5px 0 0;">
-            ${dayObj.focus} · ${dayObj.exercises.length} exercices · ${totalSets} séries
-            ${appState.expressMode ? ' · <strong class="text-warning">Mode Express actif</strong>' : ''}
-          </p>
-        </div>
-
-        <div class="coach-banner badge-primary" style="font-size:12px;">
-          ${getDailyMotivation(dayObj)}
-        </div>
-
-        ${soreAdvice ? `
-          <div class="soreness-banner ${soreAdvice.level === 'moderate' ? 'is-moderate' : soreAdvice.level === 'mild' ? 'is-mild' : ''} stack-sm" style="gap:5px;">
-            <div class="row-between" style="gap:6px;">
-              <span class="text-xs" style="font-weight:900;">${escapeHtml(soreAdvice.title)}</span>
-              <button id="btn-today-soreness-manage" type="button" class="btn-ghost" style="width:auto; flex-shrink:0; padding:3px 8px; font-size:10.5px;">🩹 Gérer</button>
+      <section class="forge-hero-card">
+        <img src="assets/img/hero_workout.webp" alt="" class="forge-hero-bg" aria-hidden="true" />
+        <div class="forge-hero-scrim" aria-hidden="true"></div>
+        <div class="forge-hero-content">
+          <div class="row-between" style="gap:6px;">
+            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+              <span class="badge badge-primary" style="backdrop-filter:blur(8px);">${isRealToday ? `Aujourd’hui${escapeHtml(greetingName)}` : dayObj.dayName}</span>
+              <span class="badge" style="background:rgba(7,8,11,0.65); backdrop-filter:blur(8px);">${dayObj.tag} · ~${effDuration} min</span>
+              ${isDone ? '<button id="btn-uncheck-day" type="button" class="badge badge-success" title="Cliquer pour décocher cette séance">Validée ✓ · ✕</button>' : ''}
             </div>
-            <div class="text-xs" style="line-height:1.35; opacity:0.92;">${escapeHtml(soreAdvice.text)}</div>
-          </div>
-        ` : ''}
-
-        <div class="grid-3">
-          <div class="subpanel" style="padding:9px 10px;">
-            <div class="text-xs muted">Muscu est.</div>
-            <div class="tabular" style="font-weight:900; font-size:15px; margin-top:2px;">~${estStrengthKcal} kcal</div>
-          </div>
-          <div class="subpanel" style="padding:9px 10px;">
-            <div class="text-xs muted">Bonus tapis</div>
-            <div class="tabular text-primary" style="font-weight:900; font-size:15px; margin-top:2px;">+${estTreadmillKcal} kcal</div>
-          </div>
-          <button id="btn-toggle-rest-pace" type="button" class="subpanel rest-tile-btn ${restPaceDrawerOpen ? 'open' : ''}" style="padding:9px 10px;">
-            <div class="row-between" style="gap:4px;">
-              <span class="text-xs muted">Repos</span>
-              <span class="text-xs text-primary" style="font-weight:900;">✎</span>
-            </div>
-            <div class="tabular" style="font-weight:900; font-size:15px; margin-top:2px;">${effRestLabel}</div>
-          </button>
-        </div>
-
-        ${restPaceDrawerOpen ? `
-          <div class="pace-drawer stack-sm">
-            <div class="row-between">
-              <span class="text-xs" style="font-weight:800;">Rythme de repos entre séries</span>
-              <span class="text-xs muted">${curPace.label}</span>
-            </div>
-            <div class="grid-3">
-              ${Object.values(REST_PACES).map(p => `
-                <button type="button" data-pace="${p.id}" class="pace-option-btn ${appState.restPace === p.id ? 'active' : ''}">
-                  <div class="text-xs" style="font-weight:800;">${p.label}</div>
-                  <div class="text-xs muted tabular" style="font-size:11px; margin-top:2px;">${dayObj.tag === 'Force' ? p.forceLabel : p.volumeLabel}</div>
-                </button>
-              `).join('')}
-            </div>
-            <div class="text-xs muted">${curPace.desc}</div>
-          </div>
-        ` : ''}
-
-        <div class="stack-sm" style="gap:7px;">
-          <button id="btn-start-day-workout" type="button" class="btn btn-primary">
-            <span>▶</span>
-            <span>${isDone ? 'Refaire cette séance guidée' : (appState.expressMode ? 'Démarrer en Mode Express (30 min)' : 'Démarrer la séance du jour')}</span>
-          </button>
-          ${!isDone ? `
-            <button id="btn-quick-validate-day" type="button" class="btn btn-secondary" style="padding:9px; font-size:12px; color:#86efac; border-color:rgba(34,197,94,0.35);">
-              ✓ Déjà faite aujourd’hui (valider en 1 clic)
+            <button id="btn-toggle-express" type="button" class="express-toggle-btn ${appState.expressMode ? 'active' : ''}" style="background:rgba(7,8,11,0.68); backdrop-filter:blur(8px);" title="Mode Express 30 min (3 séries · 1 min repos)">
+              <span>⚡</span>
+              <span>${appState.expressMode ? '30 min' : 'Express'}</span>
             </button>
+          </div>
+
+          <div style="margin-top:2px;">
+            <h2 class="forge-hero-title">${dayObj.dayName} — ${dayObj.title}</h2>
+            <div class="forge-hero-meta" style="margin-top:5px;">
+              <span>${dayObj.focus}</span>
+              <span>•</span>
+              <span class="tabular">${dayObj.exercises.length} exos · ${totalSets} séries</span>
+            </div>
+          </div>
+
+          <div class="grid-3" style="gap:6px;">
+            <div style="padding:7px 8px; border-radius:11px; background:rgba(7,8,11,0.72); border:1px solid rgba(255,255,255,0.09); backdrop-filter:blur(8px);">
+              <div class="text-xs muted" style="font-size:10px;">Muscu est.</div>
+              <div class="tabular" style="font-weight:900; font-size:14px; margin-top:1px;">~${estStrengthKcal} kcal</div>
+            </div>
+            <div style="padding:7px 8px; border-radius:11px; background:rgba(7,8,11,0.72); border:1px solid rgba(255,255,255,0.09); backdrop-filter:blur(8px);">
+              <div class="text-xs muted" style="font-size:10px;">Bonus tapis</div>
+              <div class="tabular text-primary" style="font-weight:900; font-size:14px; margin-top:1px;">+${estTreadmillKcal} kcal</div>
+            </div>
+            <button id="btn-toggle-rest-pace" type="button" class="rest-tile-btn ${restPaceDrawerOpen ? 'open' : ''}" style="padding:7px 8px; border-radius:11px; background:rgba(7,8,11,0.72); border:1px solid rgba(255,255,255,0.12); backdrop-filter:blur(8px); text-align:left;">
+              <div class="row-between" style="gap:4px;">
+                <span class="text-xs muted" style="font-size:10px;">Repos</span>
+                <span class="text-xs text-primary" style="font-weight:900; font-size:10px;">✎</span>
+              </div>
+              <div class="tabular" style="font-weight:900; font-size:14px; margin-top:1px;">${effRestLabel}</div>
+            </button>
+          </div>
+
+          ${restPaceDrawerOpen ? `
+            <div class="pace-drawer stack-sm" style="background:rgba(11,13,18,0.94);">
+              <div class="row-between">
+                <span class="text-xs" style="font-weight:800;">Rythme de repos entre séries</span>
+                <span class="text-xs muted">${curPace.label}</span>
+              </div>
+              <div class="grid-3">
+                ${Object.values(REST_PACES).map(p => `
+                  <button type="button" data-pace="${p.id}" class="pace-option-btn ${appState.restPace === p.id ? 'active' : ''}">
+                    <div class="text-xs" style="font-weight:800;">${p.label}</div>
+                    <div class="text-xs muted tabular" style="font-size:11px; margin-top:2px;">${dayObj.tag === 'Force' ? p.forceLabel : p.volumeLabel}</div>
+                  </button>
+                `).join('')}
+              </div>
+              <div class="text-xs muted">${curPace.desc}</div>
+            </div>
           ` : ''}
+
+          ${soreAdvice ? `
+            <div class="soreness-banner ${soreAdvice.level === 'moderate' ? 'is-moderate' : soreAdvice.level === 'mild' ? 'is-mild' : ''} stack-sm" style="gap:5px;">
+              <div class="row-between" style="gap:6px;">
+                <span class="text-xs" style="font-weight:900;">${escapeHtml(soreAdvice.title)}</span>
+                <button id="btn-today-soreness-manage" type="button" class="btn-ghost" style="width:auto; flex-shrink:0; padding:3px 8px; font-size:10.5px;">🩹 Gérer</button>
+              </div>
+              <div class="text-xs" style="line-height:1.35; opacity:0.92;">${escapeHtml(soreAdvice.text)}</div>
+            </div>
+          ` : ''}
+
+          <div class="stack-sm" style="gap:7px;">
+            <button id="btn-start-day-workout" type="button" class="btn btn-primary" style="padding:13px 14px; font-size:14px; letter-spacing:0.02em; text-transform:uppercase;">
+              <span>▶</span>
+              <span>${isDone ? 'Refaire cette séance guidée' : (appState.expressMode ? 'Démarrer · Express 30 min' : 'Démarrer la séance')}</span>
+            </button>
+            ${!isDone ? `
+              <button id="btn-quick-validate-day" type="button" class="btn btn-secondary" style="padding:8px; font-size:11.5px; color:#86efac; background:rgba(7,8,11,0.72); border-color:rgba(34,197,94,0.35);">
+                ✓ Déjà faite aujourd’hui (valider en 1 clic)
+              </button>
+            ` : ''}
+          </div>
         </div>
       </section>
 
       <section class="stack-sm">
         <div class="row-between" style="padding:0 2px;">
-          <span class="eyebrow">Programme du jour · Choisis ton matériel</span>
+          <span class="eyebrow">Programme du jour · Mix Pro</span>
           <span class="text-xs muted">Tap image = 3D</span>
         </div>
 
@@ -1809,7 +1969,8 @@
           const effSets = getEffectiveSets(item);
           const pref = getExPref(item.exerciseId, item.restSec);
           const sets = buildSmartSets(item.exerciseId, pref.variantId, pref.nextSuggestedStart ?? pref.startWeight, effSets, item.reps, pref.mode);
-          const seqStr = sets.map(s => `${s.weight}kg`).join(' → ');
+          const seqStr = sets.map(s => s.isDrop ? `🔥${s.weight}kg` : `${s.weight}kg`).join(' → ');
+          const schemeInfo = SCHEME_LABELS[pref.mode] || SCHEME_LABELS.pyramid_up;
           return `
             <div class="card card-compact stack-sm">
               <div style="display:flex; align-items:center; gap:10px;">
@@ -1819,8 +1980,8 @@
                 <div class="min-w-0" style="flex:1;">
                   <div class="text-sm truncate" style="font-weight:800;">${idx + 1}. ${ex.name}</div>
                   <div class="text-xs muted truncate">${pref.variant.machine}</div>
-                  <div class="text-xs text-primary tabular" style="font-weight:700; margin-top:3px;">
-                    ${SCHEME_LABELS[pref.mode].short} · ${effSets} × ${item.reps} · ${pref.variant.unitLabel}
+                  <div class="text-xs tabular" style="font-weight:800; margin-top:3px; color:${pref.mode === 'drop_set' ? '#fbbf24' : 'var(--ember)'};">
+                    ${schemeInfo.short} · ${effSets} × ${item.reps} · ${pref.variant.unitLabel}
                   </div>
                 </div>
                 <button type="button" class="today-demo-btn btn-ghost" data-ex-id="${ex.id}" data-var-id="${pref.variantId}" style="flex-shrink:0;">3D</button>
@@ -1860,20 +2021,21 @@
     const tm = CARDIO_FINISHERS.treadmill_incline;
     const absFirst = ABS_CIRCUIT.exercises[0];
     return `
-      <section class="card stack-md">
-        <div class="row-between">
-          <span class="badge">${isRealToday ? 'Aujourd’hui · Jour de repos' : `${dayObj.dayName} · Repos`}</span>
-          <span class="badge badge-success">Récupération</span>
-        </div>
-        <div>
-          <h2 class="h2">${dayObj.dayName} — ${dayObj.title}</h2>
-          <p class="text-xs muted" style="margin:5px 0 0;">${dayObj.focus}</p>
-        </div>
-        <div class="coach-banner badge-success" style="font-size:12px;">
-          ${getDailyMotivation(dayObj)}
-        </div>
-        <div class="subpanel stack-sm">
-          ${dayObj.tips.map(t => `<div class="text-xs" style="display:flex; gap:8px;"><span class="text-primary">•</span><span>${t}</span></div>`).join('')}
+      <section class="forge-hero-card is-rest">
+        <img src="assets/img/hero_rest.webp" alt="" class="forge-hero-bg" aria-hidden="true" />
+        <div class="forge-hero-scrim" aria-hidden="true"></div>
+        <div class="forge-hero-content">
+          <div class="row-between">
+            <span class="badge" style="background:rgba(7,8,11,0.68); backdrop-filter:blur(8px);">${isRealToday ? 'Aujourd’hui · Repos actif' : `${dayObj.dayName} · Repos`}</span>
+            <span class="badge badge-success" style="backdrop-filter:blur(8px);">Récupération</span>
+          </div>
+          <div>
+            <h2 class="forge-hero-title">${dayObj.dayName} — ${dayObj.title}</h2>
+            <p class="text-xs" style="margin:5px 0 0; color:rgba(245,247,250,0.8); line-height:1.4;">${dayObj.focus}</p>
+          </div>
+          <div style="padding:9px 11px; border-radius:12px; background:rgba(7,8,11,0.72); border:1px solid rgba(255,255,255,0.09); backdrop-filter:blur(8px);" class="stack-sm">
+            ${dayObj.tips.slice(0, 2).map(t => `<div class="text-xs" style="display:flex; gap:7px; color:rgba(245,247,250,0.88);"><span style="color:var(--ember);">•</span><span>${t}</span></div>`).join('')}
+          </div>
         </div>
       </section>
 
@@ -2139,14 +2301,16 @@
         const startW = pref.nextSuggestedStart ?? pref.startWeight;
         const effSets = getEffectiveSets(item);
         const effRest = getEffectiveRestSec(plan, item, pref);
+        const effMode = item.forcedMode && SCHEME_LABELS[item.forcedMode] ? item.forcedMode : pref.mode;
         return {
           exerciseId: item.exerciseId,
           variantId: pref.variantId,
           baseRepsLabel: item.reps,
-          mode: pref.mode,
+          baseNumSets: effSets,
+          mode: effMode,
           startWeight: startW,
           restSec: effRest,
-          sets: buildSmartSets(item.exerciseId, pref.variantId, startW, effSets, item.reps, pref.mode)
+          sets: buildSmartSets(item.exerciseId, pref.variantId, startW, effSets, item.reps, effMode)
         };
       })
     };
@@ -2197,17 +2361,36 @@
   }
 
   function recalculateRemainingSets(log) {
-    const fresh = buildSmartSets(log.exerciseId, log.variantId, log.startWeight, log.sets.length, log.baseRepsLabel, log.mode);
-    log.sets.forEach((s, idx) => {
-      if (!s.done) {
-        s.weight = fresh[idx].weight;
-        s.reps = fresh[idx].reps;
-        s.targetReps = fresh[idx].targetReps;
-        s.role = fresh[idx].role;
-      }
-    });
+    const baseCount = log.baseNumSets || Math.max(2, log.sets.filter(s => !s.isDrop).length || log.sets.length);
+    log.baseNumSets = baseCount;
+    const fresh = buildSmartSets(log.exerciseId, log.variantId, log.startWeight, baseCount, log.baseRepsLabel, log.mode);
+    const doneSets = log.sets.filter(s => s.done);
+    const remainingFresh = fresh.slice(doneSets.length);
+    log.sets = [...doneSets, ...remainingFresh];
+    if (!log.sets.length) log.sets = fresh;
     saveExPref(log.exerciseId, { variantId: log.variantId, mode: log.mode, restSec: log.restSec });
     saveVariantData(log.exerciseId, log.variantId, { startWeight: log.startWeight });
+    persistActiveWorkout();
+  }
+
+  function addQuickDropSet(log) {
+    const variant = getVariantObj(log.exerciseId, log.variantId);
+    const step = variant?.stepKg || 2.5;
+    const lastSet = log.sets[log.sets.length - 1];
+    const refW = Number(lastSet?.weight || log.startWeight || 0);
+    const rawDrop = refW > 0 ? Math.max(step, roundToStep(refW * 0.75, step)) : 0;
+    const dropW = rawDrop >= refW && refW > step ? +(refW - step).toFixed(1) : +rawDrop.toFixed(1);
+    const existingDrops = log.sets.filter(s => s.isDrop).length;
+    log.sets.push({
+      weight: dropW,
+      reps: Math.min(20, (lastSet?.reps || 10) + 2),
+      targetReps: Math.min(20, (lastSet?.reps || 10) + 2),
+      role: existingDrops === 0 ? '🔥 Drop −25 % (0 s)' : `🔥 Drop #${existingDrops + 1} (échec)`,
+      done: false,
+      rpe: 'ok',
+      isDrop: true,
+      dropPct: 25
+    });
     persistActiveWorkout();
   }
 
@@ -2256,270 +2439,282 @@
       return acc + l.sets.filter((s, si) => !s.done && !(li === exoIndex && si === activeSetIdx)).length;
     }, 0);
 
-    let ctaText = `✓ J’ai fini la série ${activeSetIdx + 1} · Repos ${formatShortRest(curLog.restSec)}`;
+    const nextSetSameExo = !allSetsDoneInExo && activeSetIdx < curLog.sets.length - 1 ? curLog.sets[activeSetIdx + 1] : null;
+    const nextIsDrop = Boolean(nextSetSameExo && nextSetSameExo.isDrop);
+    const curIsDrop = Boolean(curSet && curSet.isDrop);
+
+    let ctaText = `✓ Valider S${activeSetIdx + 1} · Repos ${formatShortRest(curLog.restSec)}`;
     if (remainingUndoneAfterThis === 0 && !allSetsDoneInExo) {
-      ctaText = '✓ Valider la dernière série de musculation';
+      ctaText = '🏁 Valider dernière série';
     } else if (allSetsDoneInExo) {
-      ctaText = 'Passer à l’exercice suivant →';
+      ctaText = 'Exercice suivant →';
+    } else if (nextIsDrop) {
+      ctaText = `🔥 Enchaîner Drop (${nextSetSameExo.weight} kg · 0 s)`;
     }
 
+    const schemeObj = SCHEME_LABELS[curLog.mode] || SCHEME_LABELS.pyramid_up;
     const availableBonusExos = Object.values(EXERCISES).filter(e => !logs.some(l => l.exerciseId === e.id));
+    const hrLive = window.FORGE_EXTRAS && window.FORGE_EXTRAS.getHrState ? window.FORGE_EXTRAS.getHrState() : null;
+    const hrActive = Boolean(hrLive && hrLive.connected && hrLive.bpm);
 
     mainEl.innerHTML = `
-      <div class="view-enter stack-md">
-        <div class="row-between">
-          <button id="btn-quit-workout" type="button" class="btn-ghost muted">✕ Quitter</button>
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
-            ${window.FORGE_EXTRAS ? window.FORGE_EXTRAS.renderLiveHrPillHtml(appState.profile.age) : ''}
-            <span class="text-xs muted tabular" style="font-weight:800;">${progressPct}%</span>
-            <span id="workout-elapsed" class="badge tabular">${formatClock(elapsedSec)}</span>
-          </div>
-        </div>
-
-        <div class="progress-track"><div class="progress-fill" style="width:${progressPct}%"></div></div>
-
-        <div class="chip-row no-scrollbar">
-          ${logs.map((l, idx) => {
-            const done = l.sets.every(s => s.done);
-            return `
-              <button type="button" data-jump="${idx}" class="jump-exo-btn chip ${idx === exoIndex ? 'active' : done ? 'done' : ''}">
-                ${done ? '✓ ' : ''}${idx + 1}. ${EXERCISES[l.exerciseId].name}
+      <div class="view-enter wk-cockpit">
+        <!-- 1. COMPACT TELEMETRY HUD -->
+        <section class="wk-hud-shell">
+          <div class="wk-hud-top">
+            <button id="btn-quit-workout" type="button" class="btn-ghost muted" style="width:auto; flex-shrink:0; padding:4px 9px; font-size:11px;">✕ Quitter</button>
+            <div style="display:flex; align-items:center; gap:5px; min-width:0;">
+              <span class="badge" style="font-size:10px; padding:2px 7px; border-color:${curLog.mode === 'drop_set' ? 'rgba(251,191,36,0.5)' : 'var(--border-strong)'}; color:${curLog.mode === 'drop_set' ? '#fde047' : 'var(--fg)'};">
+                ${schemeObj.short}
+              </span>
+              <button id="btn-toggle-cfg" type="button" class="btn-ghost ${activeWorkout.showConfig ? 'badge-primary' : ''}" style="width:auto; flex-shrink:0; padding:4px 9px; font-size:11px;">
+                ${activeWorkout.showConfig ? '✕ Fermer' : '⚙️ Réglages'}
               </button>
-            `;
-          }).join('')}
-          ${availableBonusExos.length > 0 ? `
-            <button id="btn-toggle-add-exo" type="button" class="chip" style="border-style:dashed; color:var(--primary);">
-              + Exo bonus
-            </button>
-          ` : ''}
-        </div>
-
-        ${activeWorkout.showAddExo && availableBonusExos.length > 0 ? `
-          <div class="pace-drawer stack-sm">
-            <div class="row-between">
-              <span class="text-xs" style="font-weight:800;">Ajouter un exercice bonus à ta séance</span>
-              <button id="btn-close-add-exo" type="button" class="text-xs muted" style="font-weight:700;">Fermer ✕</button>
-            </div>
-            <div class="chip-row no-scrollbar" style="flex-wrap:wrap;">
-              ${availableBonusExos.map(e => `
-                <button type="button" data-add-bonus-ex="${e.id}" class="chip" style="font-size:11px;">+ ${e.name}</button>
-              `).join('')}
             </div>
           </div>
-        ` : ''}
 
-        <!-- 3D STUDIO CARD + VARIANT SWITCHER + MACHINE SETUP NOTE -->
-        <section class="card card-compact stack-sm">
-          <div class="row-between">
-            <div class="min-w-0">
-              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                <span class="text-xs text-primary" style="font-weight:800;">Exo ${exoIndex + 1}/${logs.length}</span>
-                <span class="badge">${SCHEME_LABELS[curLog.mode].short}</span>
-                ${est1RM > 0 ? `<span class="text-xs muted tabular">1RM est. ${est1RM} kg</span>` : ''}
+          <div class="wk-hud-stats">
+            <div class="wk-hud-cell">
+              <div class="wk-hud-cell-lbl">Temps</div>
+              <div id="workout-elapsed" class="wk-hud-cell-val tabular">${formatClock(elapsedSec)}</div>
+            </div>
+            <div class="wk-hud-cell">
+              <div class="wk-hud-cell-lbl">Séries</div>
+              <div class="wk-hud-cell-val tabular">${completedSetsAll}<span style="font-size:13px; color:var(--muted);">/${totalSetsAll}</span></div>
+            </div>
+            ${hrActive ? `
+              <div class="wk-hud-cell is-accent">
+                <div class="wk-hud-cell-lbl">❤️ Garmin</div>
+                <div class="wk-hud-cell-val tabular" style="color:#fda4af;">${hrLive.bpm} <span style="font-size:11px;">BPM</span></div>
               </div>
-              <h2 class="h2 truncate" style="margin-top:4px;">${ex.name}</h2>
-            </div>
-            <div style="display:flex; gap:5px; flex-shrink:0;">
-              ${logs.length > 1 ? `<button id="btn-skip-exo" type="button" class="btn-ghost muted" title="Passer / retirer cet exercice">Passer</button>` : ''}
-              <button id="btn-toggle-tips" type="button" class="btn-ghost">
-                ${activeWorkout.showTips ? 'Masquer' : 'Consignes'}
+            ` : `
+              <button id="btn-hud-rest-open" type="button" class="wk-hud-cell is-accent" style="cursor:pointer;">
+                <div class="wk-hud-cell-lbl">⏱️ Repos</div>
+                <div class="wk-hud-cell-val tabular" style="color:#ff8a65;">${formatShortRest(curLog.restSec)}</div>
               </button>
-            </div>
+            `}
           </div>
 
-          <div class="stack-sm" style="gap:5px;">
-            <div class="row-between text-xs">
-              <span class="muted" style="font-weight:700;">Matériel / Variante (si machine prise)</span>
-              <span class="text-primary" style="font-weight:800;">${variant.unitLabel}</span>
+          <!-- Segmented Exercise Progress Bar (clickable) -->
+          <div class="wk-exo-segments" title="Touchez un segment pour changer d’exercice">
+            ${logs.map((l, idx) => {
+              const done = l.sets.every(s => s.done);
+              return `<button type="button" data-jump="${idx}" class="jump-exo-btn wk-exo-seg ${idx === exoIndex ? 'active' : done ? 'done' : ''}" aria-label="Exercice ${idx + 1}: ${EXERCISES[l.exerciseId].name}"></button>`;
+            }).join('')}
+          </div>
+        </section>
+
+        <!-- PRO SETTINGS DRAWER (opened on tap ⚙️ Réglages) -->
+        ${activeWorkout.showConfig ? `
+          <section class="card card-compact stack-sm" style="border-color:rgba(255,107,43,0.45);">
+            <div class="row-between">
+              <span class="eyebrow text-primary">⚙️ Réglages Pro · ${ex.name}</span>
+              ${logs.length > 1 ? `<button id="btn-skip-exo" type="button" class="btn-ghost muted" style="width:auto; flex-shrink:0; padding:3px 8px; font-size:10.5px;">Passer cet exo</button>` : ''}
             </div>
+
             <div class="chip-row no-scrollbar">
-              ${ex.variants.map(v => `
-                <button type="button" data-var-switch="${v.id}" class="var-switch-btn chip ${v.id === curLog.variantId ? 'active' : ''}">
-                  ${v.label}
+              ${logs.map((l, idx) => {
+                const done = l.sets.every(s => s.done);
+                return `
+                  <button type="button" data-jump="${idx}" class="jump-exo-btn chip ${idx === exoIndex ? 'active' : done ? 'done' : ''}" style="font-size:11px;">
+                    ${done ? '✓ ' : ''}${idx + 1}. ${EXERCISES[l.exerciseId].name}
+                  </button>
+                `;
+              }).join('')}
+              ${availableBonusExos.length > 0 ? `
+                <button id="btn-toggle-add-exo" type="button" class="chip" style="border-style:dashed; color:var(--primary); font-size:11px;">+ Exo bonus</button>
+              ` : ''}
+            </div>
+
+            ${activeWorkout.showAddExo && availableBonusExos.length > 0 ? `
+              <div class="subpanel stack-sm" style="padding:8px;">
+                <div class="row-between">
+                  <span class="text-xs" style="font-weight:800;">Ajouter un exercice bonus</span>
+                  <button id="btn-close-add-exo" type="button" class="text-xs muted">✕</button>
+                </div>
+                <div class="chip-row no-scrollbar" style="flex-wrap:wrap;">
+                  ${availableBonusExos.map(e => `
+                    <button type="button" data-add-bonus-ex="${e.id}" class="chip" style="font-size:11px;">+ ${e.name}</button>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+
+            <div class="text-xs muted" style="font-weight:700;">Schéma de charge automatique</div>
+            <div style="display:flex; flex-wrap:wrap; gap:5px;">
+              ${Object.entries(SCHEME_LABELS).map(([k, info]) => `
+                <button type="button" data-mode="${k}" class="mode-pick-btn chip ${curLog.mode === k ? 'active' : ''}" style="padding:6px 9px; font-size:11px;">
+                  ${info.short}
                 </button>
               `).join('')}
             </div>
+            <div class="text-xs muted" style="font-size:11px;">${schemeObj.desc}</div>
+
+            <div class="grid-2" style="gap:6px;">
+              <div class="subpanel" style="padding:7px 8px;">
+                <div class="text-xs muted" style="margin-bottom:4px; font-size:10.5px;">Départ (${variant.unitLabel})</div>
+                <div class="stepper">
+                  <button id="btn-startw-minus" type="button" class="stepper-btn">−</button>
+                  <span class="stepper-val tabular">${curLog.startWeight} kg</span>
+                  <button id="btn-startw-plus" type="button" class="stepper-btn">+</button>
+                </div>
+              </div>
+              <div class="subpanel" style="padding:7px 8px;">
+                <div class="text-xs muted" style="margin-bottom:4px; font-size:10.5px;">Repos</div>
+                <div class="stepper">
+                  <button id="btn-restcfg-minus" type="button" class="stepper-btn">−</button>
+                  <span class="stepper-val tabular">${formatShortRest(curLog.restSec)}</span>
+                  <button id="btn-restcfg-plus" type="button" class="stepper-btn">+</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="chip-row no-scrollbar">
+              ${REST_PRESETS.map(sec => `
+                <button type="button" data-rest-preset="${sec}" class="rest-preset-btn chip tabular ${curLog.restSec === sec ? 'active' : ''}" style="font-size:10.5px; padding:4px 8px;">
+                  ${formatShortRest(sec)}
+                </button>
+              `).join('')}
+            </div>
+
+            <div class="machine-note-wrap">
+              <span aria-hidden="true">⚙️</span>
+              <input id="input-machine-note" type="text" class="machine-note-input" value="${escapeHtml(curPref.machineNote)}" placeholder="Note réglage machine (ex. Siège cran 4…)" />
+            </div>
+
+            <div class="subpanel stack-sm" style="padding:8px;">
+              <div class="text-xs" style="font-weight:800;">Repères techniques · ${variant.label}</div>
+              ${variant.tips.map(t => `<div class="text-xs muted" style="display:flex; gap:6px;"><span class="text-primary">•</span><span>${t}</span></div>`).join('')}
+            </div>
+          </section>
+        ` : ''}
+
+        <!-- 2. CENTER 3D ANATOMICAL STAGE -->
+        <section class="wk-stage-card">
+          <div class="row-between" style="gap:6px;">
+            <div class="min-w-0">
+              <div class="text-xs" style="font-weight:800; color:var(--ember); letter-spacing:0.04em; text-transform:uppercase;">
+                Exercice ${exoIndex + 1} / ${logs.length} · ${variant.label}${est1RM > 0 ? ` · 1RM ${est1RM} kg` : ''}
+              </div>
+              <h2 class="wk-exo-heading truncate">${ex.name}</h2>
+            </div>
+            <button id="btn-toggle-tips" type="button" class="btn-ghost" style="width:auto; flex-shrink:0; padding:4px 8px; font-size:11px;" title="Consignes techniques">
+              ${activeWorkout.showTips ? '✕' : '💡'}
+            </button>
           </div>
 
           <div id="live-demo-slot"></div>
 
-          <!-- Per-Variant Machine Setup Note (auto-saved!) -->
-          <div class="machine-note-wrap">
-            <span aria-hidden="true">⚙️</span>
-            <input id="input-machine-note" type="text" class="machine-note-input" value="${escapeHtml(curPref.machineNote)}" placeholder="Note réglage machine (ex. Siège cran 4, banc trou 3…)" />
-          </div>
-
           ${activeWorkout.showTips ? `
-            <div class="subpanel stack-sm">
-              <div class="text-xs" style="font-weight:800;">Repères techniques · ${variant.label}</div>
+            <div class="subpanel stack-sm" style="padding:8px;">
               ${variant.tips.map(t => `<div class="text-xs muted" style="display:flex; gap:6px;"><span class="text-primary">•</span><span>${t}</span></div>`).join('')}
             </div>
           ` : ''}
+
+          ${activeWorkout.coachNotice ? `
+            <div class="coach-banner ${
+              activeWorkout.coachNotice.type === 'success' ? 'badge-success'
+              : activeWorkout.coachNotice.type === 'warning' ? 'badge-warning'
+              : 'badge-primary'
+            }" style="font-size:11.5px; padding:7px 10px;">${activeWorkout.coachNotice.text}</div>
+          ` : (curPref.lastSetsSummary ? `
+            <div class="last-session-pill" style="padding:5px 9px;">
+              <div class="min-w-0 truncate" style="font-size:11px;">
+                <span style="color:#7dd3fc; font-weight:800;">🕒 Dernière fois :</span>
+                <span class="tabular" style="font-weight:700; color:var(--fg);"> ${escapeHtml(curPref.lastSetsSummary)}</span>
+              </div>
+            </div>
+          ` : `
+            <div class="text-xs muted truncate" style="text-align:center; font-size:11px;">
+              ${escapeHtml(variant.tips[0] || variant.machine)}
+            </div>
+          `)}
         </section>
 
-        <!-- SMART PYRAMID & REST CALCULATOR -->
-        <section class="card card-compact stack-sm">
-          <div class="row-between">
-            <div>
-              <div class="text-xs" style="font-weight:800;">Calculateur pyramidal & repos</div>
-              <div class="text-xs muted">Poids de départ → séries calculées automatiquement</div>
-            </div>
-            <button id="btn-toggle-cfg" type="button" class="badge badge-primary">
-              ${activeWorkout.showConfig ? 'Fermer' : 'Mode'}
-            </button>
-          </div>
-
-          <div class="grid-2">
-            <div class="subpanel" style="padding:8px 10px;">
-              <div class="text-xs muted" style="margin-bottom:5px;">Départ (${variant.unitLabel})</div>
-              <div class="stepper">
-                <button id="btn-startw-minus" type="button" class="stepper-btn">−</button>
-                <span class="stepper-val tabular">${curLog.startWeight} kg</span>
-                <button id="btn-startw-plus" type="button" class="stepper-btn">+</button>
-              </div>
-            </div>
-            <div class="subpanel" style="padding:8px 10px;">
-              <div class="text-xs muted" style="margin-bottom:5px;">Temps de repos</div>
-              <div class="stepper">
-                <button id="btn-restcfg-minus" type="button" class="stepper-btn">−</button>
-                <span class="stepper-val tabular">${formatShortRest(curLog.restSec)}</span>
-                <button id="btn-restcfg-plus" type="button" class="stepper-btn">+</button>
-              </div>
-            </div>
-          </div>
-
-          ${activeWorkout.showConfig ? `
-            <div class="stack-sm" style="padding-top:8px; border-top:1px solid var(--border);">
-              <div class="text-xs muted" style="font-weight:700;">Schéma de charge automatique</div>
-              <div class="grid-2">
-                ${Object.entries(SCHEME_LABELS).map(([k, info]) => `
-                  <button type="button" data-mode="${k}" class="mode-pick-btn chip ${curLog.mode === k ? 'active' : ''}" style="text-align:left; padding:9px 10px;">
-                    ${info.short}
-                  </button>
-                `).join('')}
-              </div>
-              <div class="text-xs muted">${SCHEME_LABELS[curLog.mode].desc}</div>
-              <div class="text-xs muted" style="font-weight:700; margin-top:4px;">Raccourcis repos</div>
-              <div class="chip-row no-scrollbar">
-                ${REST_PRESETS.map(sec => `
-                  <button type="button" data-rest-preset="${sec}" class="rest-preset-btn chip tabular ${curLog.restSec === sec ? 'active' : ''}">
-                    ${formatShortRest(sec)}
-                  </button>
-                `).join('')}
-              </div>
-            </div>
-          ` : ''}
-        </section>
-
-        ${activeWorkout.coachNotice ? `
-          <div class="coach-banner ${
-            activeWorkout.coachNotice.type === 'success' ? 'badge-success'
-            : activeWorkout.coachNotice.type === 'warning' ? 'badge-warning'
-            : 'badge-primary'
-          }">${activeWorkout.coachNotice.text}</div>
-        ` : ''}
-
-        <!-- PRO SET TABLE + ACTIVE SET -->
-        <section class="card card-compact stack-sm">
-          <div class="row-between">
-            <span class="eyebrow">Plan des séries</span>
-            <div style="display:flex; align-items:center; gap:8px;">
-              ${hasAnyDoneInExo ? `<button id="btn-undo-last-set" type="button" class="text-xs muted" style="font-weight:800;" title="Annuler la dernière série validée">↩ Annuler</button>` : ''}
-              <span class="text-xs text-primary" style="font-weight:800;">
-                ${allSetsDoneInExo ? 'Toutes validées ✓' : `Série ${activeSetIdx + 1} / ${curLog.sets.length}`}
-              </span>
-            </div>
-          </div>
-
-          ${curPref.lastSetsSummary ? (() => {
-            const todayMax = Math.max(...curLog.sets.map(s => s.weight));
-            const diffMax = +(todayMax - (curPref.lastMaxWeight || 0)).toFixed(1);
+        <!-- 3. COMPACT HORIZONTAL SET PILLS -->
+        <div class="wk-set-strip no-scrollbar">
+          ${curLog.sets.map((s, idx) => {
+            const isNow = !allSetsDoneInExo && idx === activeSetIdx;
+            const tag = s.done ? '✓' : s.isDrop ? '🔥' : `S${idx + 1}`;
             return `
-              <div class="last-session-pill">
-                <div class="min-w-0 truncate">
-                  <span style="color:#7dd3fc; font-weight:800;">🕒 Dernière fois${curPref.lastDate ? ` (${curPref.lastDate})` : ''} :</span>
-                  <span class="tabular" style="font-weight:700; color:var(--fg);"> ${escapeHtml(curPref.lastSetsSummary)}</span>
-                </div>
-                ${diffMax > 0 ? `<span class="badge badge-success tabular" style="padding:2px 7px;">🎯 +${diffMax} kg</span>` : ''}
+              <div class="wk-set-pill tabular ${s.done ? 'done' : isNow ? 'active' : ''} ${s.isDrop ? 'is-drop' : ''}">
+                <div style="font-weight:900;">${tag} ${s.weight}kg</div>
+                <div style="font-size:9.5px; opacity:0.8;">×${s.reps}</div>
               </div>
             `;
-          })() : ''}
+          }).join('')}
+        </div>
 
-          <div class="stack-sm" style="gap:6px;">
-            ${curLog.sets.map((s, idx) => {
-              const isNow = !allSetsDoneInExo && idx === activeSetIdx;
-              return `
-                <div class="set-row ${s.done ? 'done' : isNow ? 'active' : ''}">
-                  <div style="display:flex; align-items:center; gap:8px;">
-                    <span class="tabular" style="font-weight:900; width:24px;">${s.done ? '✓' : `S${idx + 1}`}</span>
-                    <span style="font-weight:600;">${s.role}</span>
-                  </div>
-                  <div class="tabular" style="display:flex; gap:12px; font-weight:800;">
-                    <span>${s.weight} kg</span>
-                    <span>× ${s.reps}</span>
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-
-          ${!allSetsDoneInExo ? `
-            <div class="subpanel stack-sm">
+        <!-- 4. BOTTOM THUMB CONTROL DOCK (ZERO SCROLL) -->
+        <section class="wk-thumb-dock ${curIsDrop ? 'is-drop-active' : ''}">
+          ${activeWorkout.showVarQuick ? `
+            <div class="stack-sm" style="gap:5px; padding-bottom:6px; border-bottom:1px solid var(--border);">
               <div class="row-between text-xs">
-                <span style="font-weight:800;">Série ${activeSetIdx + 1} active</span>
-                ${plates
-                  ? `<span class="muted tabular">Par côté : <strong style="color:var(--fg);">${plates.join(' + ')} kg</strong></span>`
-                  : `<span class="muted">${variant.label} · ${variant.unitLabel}</span>`
-                }
+                <span class="muted" style="font-weight:700;">Changer de machine / variante</span>
+                <button id="btn-close-var-quick" type="button" class="text-xs muted">✕</button>
               </div>
-
-              <div class="grid-2">
-                <div>
-                  <div class="text-xs muted" style="margin-bottom:4px;">Charge (kg)</div>
-                  <div class="stepper">
-                    <button id="btn-set-w-minus" type="button" class="stepper-btn">−</button>
-                    <span id="active-w-val" class="stepper-val tabular">${curSet.weight}</span>
-                    <button id="btn-set-w-plus" type="button" class="stepper-btn">+</button>
-                  </div>
-                </div>
-                <div>
-                  <div class="text-xs muted" style="margin-bottom:4px;">Répétitions</div>
-                  <div class="stepper">
-                    <button id="btn-set-r-minus" type="button" class="stepper-btn">−</button>
-                    <span id="active-r-val" class="stepper-val tabular">${curSet.reps}</span>
-                    <button id="btn-set-r-plus" type="button" class="stepper-btn">+</button>
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <div class="text-xs muted" style="margin-bottom:5px;">Ressenti (ajuste automatiquement la suite)</div>
-                <div class="grid-3">
-                  ${[
-                    { id: 'easy', label: 'Facile (+kg)', cls: 'badge-success' },
-                    { id: 'ok', label: 'Parfait', cls: 'badge-primary' },
-                    { id: 'hard', label: 'Très dur', cls: 'badge-warning' }
-                  ].map(opt => `
-                    <button type="button" data-rpe="${opt.id}" class="rpe-btn btn-ghost ${curSet.rpe === opt.id ? opt.cls : ''}" style="padding:8px 4px; text-align:center;">
-                      ${opt.label}
-                    </button>
-                  `).join('')}
-                </div>
+              <div class="chip-row no-scrollbar">
+                ${ex.variants.map(v => `
+                  <button type="button" data-var-switch="${v.id}" class="var-switch-btn chip ${v.id === curLog.variantId ? 'active' : ''}" style="font-size:11px;">
+                    ${v.label}
+                  </button>
+                `).join('')}
               </div>
             </div>
           ` : ''}
 
-          ${!allSetsDoneInExo && remainingUndoneAfterThis === 0 ? `
-            <div class="coach-banner badge-success" style="text-align:center;">
-              🏁 DERNIÈRE SÉRIE DE LA SÉANCE ! Tu y es presque, donne tout !
+          ${!allSetsDoneInExo ? `
+            <div class="row-between text-xs" style="gap:6px;">
+              <span style="font-weight:900; color:${curIsDrop ? '#fde047' : '#fff'};">
+                ${curIsDrop ? curSet.role : `Série ${activeSetIdx + 1} / ${curLog.sets.length} · ${curSet.role}`}
+              </span>
+              <div style="display:flex; align-items:center; gap:8px;">
+                ${plates ? `<span class="muted tabular" style="font-size:10.5px;">Disques : <strong style="color:var(--fg);">${plates.join('+')}</strong></span>` : ''}
+                ${hasAnyDoneInExo ? `<button id="btn-undo-last-set" type="button" class="text-xs muted" style="font-weight:800;">↩ Annuler</button>` : ''}
+              </div>
             </div>
-          ` : (!allSetsDoneInExo && activeSetIdx === curLog.sets.length - 1 ? `
-            <div class="coach-banner badge-warning" style="text-align:center;">
-              ⚡ Dernière série de ${ex.name} — finis propre et fort !
-            </div>
-          ` : '')}
 
-          <button id="btn-complete-set" type="button" class="btn btn-primary">${ctaText}</button>
+            <div class="grid-2" style="gap:8px;">
+              <div>
+                <div class="text-xs muted" style="margin-bottom:3px; font-size:10.5px;">Poids · ${variant.unitLabel}</div>
+                <div class="stepper">
+                  <button id="btn-set-w-minus" type="button" class="stepper-btn">−</button>
+                  <span id="active-w-val" class="stepper-val tabular">${curSet.weight}</span>
+                  <button id="btn-set-w-plus" type="button" class="stepper-btn">+</button>
+                </div>
+              </div>
+              <div>
+                <div class="text-xs muted" style="margin-bottom:3px; font-size:10.5px;">Répétitions</div>
+                <div class="stepper">
+                  <button id="btn-set-r-minus" type="button" class="stepper-btn">−</button>
+                  <span id="active-r-val" class="stepper-val tabular">${curSet.reps}</span>
+                  <button id="btn-set-r-plus" type="button" class="stepper-btn">+</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid-3" style="gap:5px;">
+              ${[
+                { id: 'easy', label: '😌 Facile (+kg)', cls: 'badge-success' },
+                { id: 'ok', label: '👌 Parfait', cls: 'badge-primary' },
+                { id: 'hard', label: '🥵 Très dur', cls: 'badge-warning' }
+              ].map(opt => `
+                <button type="button" data-rpe="${opt.id}" class="rpe-btn btn-ghost ${curSet.rpe === opt.id ? opt.cls : ''}" style="padding:6px 4px; font-size:11px; text-align:center;">
+                  ${opt.label}
+                </button>
+              `).join('')}
+            </div>
+          ` : `
+            <div class="text-xs text-success" style="font-weight:800; text-align:center;">✓ Toutes les séries de ${ex.name} sont validées !</div>
+          `}
+
+          <div class="wk-cta-row">
+            <button id="btn-complete-set" type="button" class="btn btn-primary wk-cta-main" style="${nextIsDrop ? 'background:linear-gradient(135deg, #f59e0b 0%, #ef4444 100%);' : ''}">
+              ${ctaText}
+            </button>
+            <button id="btn-quick-var" type="button" class="wk-cta-side" title="Changer de machine / variante">🔄 Var</button>
+            ${!allSetsDoneInExo ? `<button id="btn-add-quick-drop" type="button" class="wk-cta-side" style="border-color:rgba(251,191,36,0.45); color:#fde047;" title="Ajouter un palier Drop Set (−25 %, 0 s repos)">🔥 +Drop</button>` : ''}
+          </div>
         </section>
       </div>
     `;
@@ -2534,9 +2729,12 @@
       alt: `${ex.name} (${variant.label})`
     });
 
-    document.getElementById('input-machine-note').addEventListener('input', (e) => {
-      saveVariantData(curLog.exerciseId, curLog.variantId, { machineNote: e.target.value });
-    });
+    const machineNoteInput = document.getElementById('input-machine-note');
+    if (machineNoteInput) {
+      machineNoteInput.addEventListener('input', (e) => {
+        saveVariantData(curLog.exerciseId, curLog.variantId, { machineNote: e.target.value });
+      });
+    }
 
     const addExoToggle = document.getElementById('btn-toggle-add-exo');
     if (addExoToggle) addExoToggle.addEventListener('click', () => { activeWorkout.showAddExo = !activeWorkout.showAddExo; renderWorkoutStep(); });
@@ -2553,14 +2751,16 @@
           exerciseId: bonusExId,
           variantId: bPref.variantId,
           baseRepsLabel: '10–12',
+          baseNumSets: 3,
           mode: bPref.mode,
           startWeight: bStart,
           restSec: getEffectiveRestSec(activeWorkout.plan, { restSec: 60 }, bPref),
           sets: buildSmartSets(bonusExId, bPref.variantId, bStart, 3, '10–12', bPref.mode)
         });
         activeWorkout.showAddExo = false;
+        activeWorkout.showConfig = false;
         activeWorkout.exoIndex = activeWorkout.logs.length - 1;
-        activeWorkout.coachNotice = { type: 'success', text: `Exercice bonus ajouté : ${bEx.name} (3 séries) 💪` };
+        activeWorkout.coachNotice = { type: 'success', text: `Exercice bonus ajouté : ${bEx.name} 💪` };
         persistActiveWorkout();
         renderWorkoutStep();
       });
@@ -2573,6 +2773,7 @@
         const skippedName = EXERCISES[curLog.exerciseId].name;
         activeWorkout.logs.splice(exoIndex, 1);
         activeWorkout.exoIndex = Math.min(exoIndex, activeWorkout.logs.length - 1);
+        activeWorkout.showConfig = false;
         activeWorkout.coachNotice = { type: 'warning', text: `${skippedName} retiré de la séance du jour.` };
         persistActiveWorkout();
         if (activeWorkout.logs.every(l => l.sets.every(s => s.done))) {
@@ -2589,7 +2790,7 @@
         for (let i = curLog.sets.length - 1; i >= 0; i--) {
           if (curLog.sets[i].done) {
             curLog.sets[i].done = false;
-            activeWorkout.coachNotice = { type: 'warning', text: `↩ Série ${i + 1} annulée — tu peux la refaire ou ajuster la charge.` };
+            activeWorkout.coachNotice = { type: 'warning', text: `↩ Série ${i + 1} annulée.` };
             persistActiveWorkout();
             renderWorkoutStep();
             return;
@@ -2598,34 +2799,71 @@
       });
     }
 
-    document.getElementById('btn-toggle-tips').addEventListener('click', () => { activeWorkout.showTips = !activeWorkout.showTips; renderWorkoutStep(); });
-    document.getElementById('btn-toggle-cfg').addEventListener('click', () => { activeWorkout.showConfig = !activeWorkout.showConfig; renderWorkoutStep(); });
-    document.querySelectorAll('.var-switch-btn').forEach(btn => btn.addEventListener('click', () => switchWorkoutVariant(curLog, btn.dataset.varSwitch)));
+    const tipsBtn = document.getElementById('btn-toggle-tips');
+    if (tipsBtn) tipsBtn.addEventListener('click', () => { activeWorkout.showTips = !activeWorkout.showTips; renderWorkoutStep(); });
 
-    document.getElementById('btn-startw-minus').addEventListener('click', () => {
-      curLog.startWeight = Math.max(0, +(curLog.startWeight - variant.stepKg).toFixed(1));
-      activeWorkout.coachNotice = { type: 'primary', text: `Séries recalculées depuis ${curLog.startWeight} kg (${SCHEME_LABELS[curLog.mode].short}).` };
-      recalculateRemainingSets(curLog);
-      renderWorkoutStep();
-    });
-    document.getElementById('btn-startw-plus').addEventListener('click', () => {
-      curLog.startWeight = +(curLog.startWeight + variant.stepKg).toFixed(1);
-      activeWorkout.coachNotice = { type: 'primary', text: `Séries recalculées depuis ${curLog.startWeight} kg (${SCHEME_LABELS[curLog.mode].short}).` };
-      recalculateRemainingSets(curLog);
-      renderWorkoutStep();
-    });
-    document.getElementById('btn-restcfg-minus').addEventListener('click', () => {
-      curLog.restSec = Math.max(30, curLog.restSec - 15);
-      saveExPref(curLog.exerciseId, { restSec: curLog.restSec });
-      persistActiveWorkout();
-      renderWorkoutStep();
-    });
-    document.getElementById('btn-restcfg-plus').addEventListener('click', () => {
-      curLog.restSec = Math.min(300, curLog.restSec + 15);
-      saveExPref(curLog.exerciseId, { restSec: curLog.restSec });
-      persistActiveWorkout();
-      renderWorkoutStep();
-    });
+    const cfgBtn = document.getElementById('btn-toggle-cfg');
+    if (cfgBtn) cfgBtn.addEventListener('click', () => { activeWorkout.showConfig = !activeWorkout.showConfig; renderWorkoutStep(); });
+
+    const hudRestBtn = document.getElementById('btn-hud-rest-open');
+    if (hudRestBtn) hudRestBtn.addEventListener('click', () => { activeWorkout.showConfig = !activeWorkout.showConfig; renderWorkoutStep(); });
+
+    const quickVarBtn = document.getElementById('btn-quick-var');
+    if (quickVarBtn) quickVarBtn.addEventListener('click', () => { activeWorkout.showVarQuick = !activeWorkout.showVarQuick; renderWorkoutStep(); });
+    const closeVarQuick = document.getElementById('btn-close-var-quick');
+    if (closeVarQuick) closeVarQuick.addEventListener('click', () => { activeWorkout.showVarQuick = false; renderWorkoutStep(); });
+
+    const addDropBtn = document.getElementById('btn-add-quick-drop');
+    if (addDropBtn) {
+      addDropBtn.addEventListener('click', () => {
+        addQuickDropSet(curLog);
+        soundSetDone();
+        activeWorkout.coachNotice = { type: 'warning', text: `🔥 Drop Set (−25 %, 0 s repos) ajouté en fin d’exercice !` };
+        renderWorkoutStep();
+      });
+    }
+
+    document.querySelectorAll('.var-switch-btn').forEach(btn => btn.addEventListener('click', () => {
+      activeWorkout.showVarQuick = false;
+      switchWorkoutVariant(curLog, btn.dataset.varSwitch);
+    }));
+
+    const startWMinus = document.getElementById('btn-startw-minus');
+    if (startWMinus) {
+      startWMinus.addEventListener('click', () => {
+        curLog.startWeight = Math.max(0, +(curLog.startWeight - variant.stepKg).toFixed(1));
+        activeWorkout.coachNotice = { type: 'primary', text: `Séries recalculées depuis ${curLog.startWeight} kg (${SCHEME_LABELS[curLog.mode].short}).` };
+        recalculateRemainingSets(curLog);
+        renderWorkoutStep();
+      });
+    }
+    const startWPlus = document.getElementById('btn-startw-plus');
+    if (startWPlus) {
+      startWPlus.addEventListener('click', () => {
+        curLog.startWeight = +(curLog.startWeight + variant.stepKg).toFixed(1);
+        activeWorkout.coachNotice = { type: 'primary', text: `Séries recalculées depuis ${curLog.startWeight} kg (${SCHEME_LABELS[curLog.mode].short}).` };
+        recalculateRemainingSets(curLog);
+        renderWorkoutStep();
+      });
+    }
+    const restMinus = document.getElementById('btn-restcfg-minus');
+    if (restMinus) {
+      restMinus.addEventListener('click', () => {
+        curLog.restSec = Math.max(30, curLog.restSec - 15);
+        saveExPref(curLog.exerciseId, { restSec: curLog.restSec });
+        persistActiveWorkout();
+        renderWorkoutStep();
+      });
+    }
+    const restPlus = document.getElementById('btn-restcfg-plus');
+    if (restPlus) {
+      restPlus.addEventListener('click', () => {
+        curLog.restSec = Math.min(300, curLog.restSec + 15);
+        saveExPref(curLog.exerciseId, { restSec: curLog.restSec });
+        persistActiveWorkout();
+        renderWorkoutStep();
+      });
+    }
 
     document.querySelectorAll('.mode-pick-btn').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -2671,7 +2909,7 @@
     }
 
     document.querySelectorAll('.jump-exo-btn').forEach(btn => {
-      btn.addEventListener('click', () => { activeWorkout.exoIndex = Number(btn.dataset.jump); activeWorkout.coachNotice = null; persistActiveWorkout(); renderWorkoutStep(); });
+      btn.addEventListener('click', () => { activeWorkout.exoIndex = Number(btn.dataset.jump); activeWorkout.coachNotice = null; activeWorkout.showVarQuick = false; persistActiveWorkout(); renderWorkoutStep(); });
     });
 
     document.getElementById('btn-quit-workout').addEventListener('click', () => {
@@ -2707,9 +2945,20 @@
     const hasNextSetSameExo = activeSetIdx < curLog.sets.length - 1;
     if (hasNextSetSameExo) {
       const nextSet = curLog.sets[activeSetIdx + 1];
+      if (nextSet.isDrop) {
+        soundSetDone();
+        activeWorkout.coachNotice = {
+          type: 'warning',
+          text: `🔥 DROP SET SANS PAUSE ! Baisse tout de suite à ${nextSet.weight} kg et enchaîne à l’échec !`
+        };
+        renderWorkoutStep();
+        return;
+      }
       if (curSet.rpe === 'easy' || curSet.reps >= curSet.targetReps + 2) {
         for (let i = activeSetIdx + 1; i < curLog.sets.length; i++) {
-          curLog.sets[i].weight = +(curLog.sets[i].weight + variant.stepKg).toFixed(1);
+          if (!curLog.sets[i].isDrop) {
+            curLog.sets[i].weight = +(curLog.sets[i].weight + variant.stepKg).toFixed(1);
+          }
         }
         coachRestMsg = { type: 'success', text: `Coach auto : série facile → prochaine charge montée à ${nextSet.weight} kg (+${variant.stepKg} kg).` };
       } else if (curSet.rpe === 'hard' || curSet.reps <= Math.max(1, curSet.targetReps - 2)) {
@@ -2885,6 +3134,15 @@
         restTimer.remainingSec = 0;
         restTimer.finished = true;
         soundRestFinished(restTimer.nextWeight, restTimer.nextReps);
+        if (window.FORGE_EXTRAS && window.FORGE_EXTRAS.sendNativeNotification) {
+          const targetLine = restTimer.nextWeight > 0
+            ? `À toi ! ${restTimer.nextWeight} kg × ${restTimer.nextReps} reps`
+            : `À toi ! ${restTimer.nextReps} reps`;
+          window.FORGE_EXTRAS.sendNativeNotification('⏱️ FORGE — Repos terminé !', targetLine, {
+            tag: 'forge-rest-done',
+            vibrate: [200, 100, 200]
+          });
+        }
       }
       updateRestUI();
     }, 1000);
@@ -3317,12 +3575,12 @@
       if (remRounded > 0 && remRounded <= 3) soundCountdownTick();
       updateCardioLiveDom();
       if (activeCardio.remainingSec <= 0) {
-        if (activeCardio.notifEnabled && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          try {
-            new Notification('FORGE — Cardio terminé 🏆', {
-              body: `Bravo ! +${Math.round(activeCardio.climbedMeters)} m grimpés · ~${Math.round(activeCardio.burnedKcal)} kcal brûlées.`
-            });
-          } catch (e) {}
+        if (activeCardio.notifEnabled && window.FORGE_EXTRAS && window.FORGE_EXTRAS.sendNativeNotification) {
+          window.FORGE_EXTRAS.sendNativeNotification(
+            'FORGE — Cardio terminé 🏆',
+            `Bravo ! +${Math.round(activeCardio.climbedMeters)} m grimpés · ~${Math.round(activeCardio.burnedKcal)} kcal brûlées.`,
+            { tag: 'forge-cardio-done' }
+          );
         }
         completeCardioSession();
       }
@@ -3595,11 +3853,12 @@
     const notifBtn = document.getElementById('btn-cardio-notif');
     if (notifBtn) {
       notifBtn.addEventListener('click', async () => {
-        if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
-          try {
-            const perm = await Notification.requestPermission();
-            activeCardio.notifEnabled = perm === 'granted';
-          } catch (e) {}
+        if (window.FORGE_EXTRAS && window.FORGE_EXTRAS.requestNativeNotificationPermission && (!activeCardio.notifEnabled || (typeof Notification !== 'undefined' && Notification.permission !== 'granted'))) {
+          const permRes = await window.FORGE_EXTRAS.requestNativeNotificationPermission();
+          activeCardio.notifEnabled = Boolean(permRes.granted);
+          if (permRes.granted && window.FORGE_EXTRAS.sendNativeNotification) {
+            window.FORGE_EXTRAS.sendNativeNotification('🔔 Alerte Cardio FORGE activée', 'Tu seras prévenu dès la fin de ton chrono tapis !', { tag: 'forge-cardio-armed' });
+          }
         } else {
           activeCardio.notifEnabled = !activeCardio.notifEnabled;
         }
@@ -5375,12 +5634,54 @@
     });
   }
 
+  let lastGlobalWaterNotifAt = 0;
+  let lastNotifiedFastStageId = null;
+  function runGlobalAlertsCheck() {
+    if (!window.FORGE_ROUTINE || !window.FORGE_EXTRAS || !window.FORGE_EXTRAS.sendNativeNotification) return;
+    const r = window.FORGE_ROUTINE.ensureRoutineState(appState);
+    if (!r || !r.waterNotifEnabled) return;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+
+    // 1. Water overdue reminder (works from ANY tab, max once per interval)
+    const daily = getTodayDailyLog();
+    const waterGoalMl = window.FORGE_ROUTINE.computeWaterGoalMl(appState);
+    const wStatus = window.FORGE_ROUTINE.getWaterAlertStatus(r, Number(daily.waterMl) || 0, waterGoalMl);
+    const minCooldown = Math.max(30 * 60000, (r.waterReminderMin || 90) * 60000);
+    if (wStatus.overdue && (Date.now() - lastGlobalWaterNotifAt) > minCooldown) {
+      lastGlobalWaterNotifAt = Date.now();
+      window.FORGE_EXTRAS.sendNativeNotification('FORGE — Pense à boire 💧', wStatus.text, {
+        tag: 'forge-water-reminder'
+      });
+    }
+
+    // 2. Fasting major stage reached (12h Brûlage, 18h Cétose, 24h Autophagie, Goal)
+    if (r.fasting && r.fasting.active && r.fasting.startedAt) {
+      const elapsedH = Math.max(0, (Date.now() - r.fasting.startedAt) / 3600000);
+      const info = window.FORGE_ROUTINE.getBodyStageInfo(elapsedH);
+      const stageId = info && info.stage ? info.stage.id : null;
+      if (lastNotifiedFastStageId && stageId && stageId !== lastNotifiedFastStageId && ['fatburn', 'ketosis', 'autophagy', 'hgh', 'regen'].includes(stageId)) {
+        window.FORGE_EXTRAS.sendNativeNotification(
+          `FORGE — ${info.stage.icon} ${info.stage.title}`,
+          `${info.stage.liveLabel} (${Math.floor(elapsedH)}h de jeûne) · Pense à bien t’hydrater !`,
+          { tag: `forge-fast-${stageId}` }
+        );
+      }
+      if (stageId) lastNotifiedFastStageId = stageId;
+    } else {
+      lastNotifiedFastStageId = null;
+    }
+  }
+  setInterval(runGlobalAlertsCheck, 30000);
+
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && activeCardio && !activeCardio.paused) {
-      syncCardioClock(activeCardio);
-      checkCardioSummitMilestones(activeCardio);
-      updateCardioLiveDom();
-      if (activeCardio.remainingSec <= 0) completeCardioSession();
+    if (document.visibilityState === 'visible') {
+      runGlobalAlertsCheck();
+      if (activeCardio && !activeCardio.paused) {
+        syncCardioClock(activeCardio);
+        checkCardioSummitMilestones(activeCardio);
+        updateCardioLiveDom();
+        if (activeCardio.remainingSec <= 0) completeCardioSession();
+      }
     }
   });
 

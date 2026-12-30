@@ -89,7 +89,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Haut · Dos',
       primaryMuscles: ['Grand dorsal', 'Rhomboïdes'],
       secondaryMuscles: ['Trapèzes moyens', 'Biceps'],
-      defaultMode: 'pyramid_up',
+      defaultMode: 'reverse_pyramid',
       tempo: '2-1-1',
       phases: ['Étirement contrôlé', 'Tirage coudes arrière'],
       variants: [
@@ -149,7 +149,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Haut · Épaules',
       primaryMuscles: ['Deltoïdes ant. & moyens'],
       secondaryMuscles: ['Triceps', 'Gainage'],
-      defaultMode: 'pyramid_up',
+      defaultMode: 'reverse_pyramid',
       tempo: '2-0-1',
       phases: ['Descente clavicules', 'Poussée au-dessus'],
       variants: [
@@ -366,7 +366,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Bas · Quadriceps',
       primaryMuscles: ['Quadriceps', 'Fessiers'],
       secondaryMuscles: ['Ischio-jambiers'],
-      defaultMode: 'pyramid_up',
+      defaultMode: 'pyramid_full',
       tempo: '2-1-1',
       phases: ['Flexion 90°', 'Poussée du chariot'],
       variants: [
@@ -422,7 +422,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Bas · Mollets',
       primaryMuscles: ['Mollets (Gastrocnémiens)'],
       secondaryMuscles: ['Soléaires'],
-      defaultMode: 'straight',
+      defaultMode: 'drop_set',
       tempo: '2-2-1',
       phases: ['Étirement talon bas', 'Montée sur pointes'],
       variants: [
@@ -478,7 +478,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Haut · Pectoraux',
       primaryMuscles: ['Haut des pectoraux'],
       secondaryMuscles: ['Deltoïdes ant.', 'Triceps'],
-      defaultMode: 'pyramid_up',
+      defaultMode: 'pyramid_full',
       tempo: '2-1-1',
       phases: ['Descente contrôlée', 'Poussée convergente'],
       variants: [
@@ -534,7 +534,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Haut · Dos',
       primaryMuscles: ['Grand dorsal'],
       secondaryMuscles: ['Biceps', 'Rhomboïdes'],
-      defaultMode: 'pyramid_up',
+      defaultMode: 'reverse_pyramid',
       tempo: '2-1-1',
       phases: ['Étirement bras hauts', 'Tirage clavicules'],
       variants: [
@@ -590,7 +590,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Haut · Pectoraux',
       primaryMuscles: ['Pectoraux (étirement)'],
       secondaryMuscles: ['Deltoïdes ant.'],
-      defaultMode: 'straight',
+      defaultMode: 'drop_set',
       tempo: '3-1-1',
       phases: ['Ouverture en arc', 'Fermeture poitrine'],
       variants: [
@@ -646,7 +646,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Haut · Bras',
       primaryMuscles: ['Biceps brachial'],
       secondaryMuscles: ['Brachial', 'Avant-bras'],
-      defaultMode: 'pyramid_up',
+      defaultMode: 'drop_set',
       tempo: '2-1-1',
       phases: ['Descente lente', 'Flexion coudes fixes'],
       variants: [
@@ -702,7 +702,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Haut · Bras',
       primaryMuscles: ['Triceps (chefs lat. & médial)'],
       secondaryMuscles: ['Anconé'],
-      defaultMode: 'pyramid_up',
+      defaultMode: 'drop_set',
       tempo: '2-1-1',
       phases: ['Retour à 90°', 'Extension vers le bas'],
       variants: [
@@ -799,7 +799,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Bas · Ischios',
       primaryMuscles: ['Ischio-jambiers'],
       secondaryMuscles: ['Mollets'],
-      defaultMode: 'pyramid_up',
+      defaultMode: 'drop_set',
       tempo: '2-1-1',
       phases: ['Extension contrôlée', 'Flexion fessiers'],
       variants: [
@@ -841,7 +841,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Bas · Quadriceps',
       primaryMuscles: ['Quadriceps (isolation)'],
       secondaryMuscles: ['Droit fémoral'],
-      defaultMode: 'pyramid_up',
+      defaultMode: 'drop_set',
       tempo: '2-1-1',
       phases: ['Descente contrôlée', 'Extension complète'],
       variants: [
@@ -1024,6 +1024,7 @@ window.MASSEPRO_DATA = (() => {
     pyramid_up: { short: 'Pyramidal ↑', desc: 'Monte la charge et réduis les reps à chaque série' },
     pyramid_full: { short: 'Pyramidal ↑↓', desc: 'Monte jusqu’au pic lourd puis redescends en congestion' },
     reverse_pyramid: { short: 'Dégressif ↓', desc: 'Commence au plus lourd à frais puis allège' },
+    drop_set: { short: '🔥 Drop Set', desc: 'Séries lourdes + final dégressif enchaîné (−25 % → −45 %, 0 s repos)' },
     straight: { short: 'Classique', desc: 'Même charge sur toutes les séries' }
   };
 

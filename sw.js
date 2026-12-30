@@ -1,17 +1,17 @@
-const CACHE_NAME = 'forge-pwa-v27';
+const CACHE_NAME = 'forge-pwa-v28';
 const CORE_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=27',
-  './data/program.js?v=27',
-  './data/meals.js?v=27',
-  './nutrition.js?v=27',
-  './recovery.js?v=27',
-  './extras.js?v=27',
-  './routine.js?v=27',
-  './summit3d.js?v=27',
-  './story.js?v=27',
-  './app.js?v=27',
+  './styles.css?v=28',
+  './data/program.js?v=28',
+  './data/meals.js?v=28',
+  './nutrition.js?v=28',
+  './recovery.js?v=28',
+  './extras.js?v=28',
+  './routine.js?v=28',
+  './summit3d.js?v=28',
+  './story.js?v=28',
+  './app.js?v=28',
   './manifest.webmanifest?v=8',
   './assets/icons/icon-192.png?v=8',
   './assets/icons/icon-512.png?v=8'
@@ -34,6 +34,20 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
     ).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification && event.notification.data && event.notification.data.url) || './';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientsList) => {
+      for (const client of clientsList) {
+        if ('focus' in client) return client.focus();
+      }
+      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
+      return null;
+    })
   );
 });
 

@@ -379,12 +379,10 @@ window.FORGE_ROUTINE = (() => {
     if (wStatus.overdue && (Date.now() - lastWaterAlertStamp) > Math.max(30 * 60000, r.waterReminderMin * 60000)) {
       lastWaterAlertStamp = Date.now();
       if (ctx.soundSetDone) ctx.soundSetDone();
-      if (r.waterNotifEnabled && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-        try {
-          new Notification('FORGE — Pense à boire 💧', {
-            body: wStatus.text
-          });
-        } catch (e) {}
+      if (r.waterNotifEnabled && window.FORGE_EXTRAS && window.FORGE_EXTRAS.sendNativeNotification) {
+        window.FORGE_EXTRAS.sendNativeNotification('FORGE — Pense à boire 💧', wStatus.text, {
+          tag: 'forge-water-reminder'
+        });
       }
     }
   }
@@ -795,18 +793,34 @@ window.FORGE_ROUTINE = (() => {
           </div>
 
           <!-- RÉGLAGE ALERTE HYDRATATION -->
-          <div class="row-between" style="gap:6px; padding-top:6px; border-top:1px dashed var(--border);">
-            <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
-              <span class="text-xs muted" style="font-size:10.5px; font-weight:700;">⏰ Rappel eau :</span>
-              ${WATER_REMINDER_OPTIONS.map(opt => `
-                <button type="button" class="chip water-rem-btn ${r.waterReminderMin === opt.min ? 'active' : ''}" data-wmin="${opt.min}" style="padding:3px 7px; font-size:10.5px;">
-                  ${opt.label}
+          <div class="stack-sm" style="gap:6px; padding-top:6px; border-top:1px dashed var(--border);">
+            <div class="row-between" style="gap:6px; flex-wrap:wrap;">
+              <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
+                <span class="text-xs muted" style="font-size:10.5px; font-weight:700;">⏰ Rappel eau :</span>
+                ${WATER_REMINDER_OPTIONS.map(opt => `
+                  <button type="button" class="chip water-rem-btn ${r.waterReminderMin === opt.min ? 'active' : ''}" data-wmin="${opt.min}" style="padding:3px 7px; font-size:10.5px;">
+                    ${opt.label}
+                  </button>
+                `).join('')}
+              </div>
+              <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
+                <button id="btn-water-notif-toggle" type="button" class="badge ${r.waterNotifEnabled ? 'badge-success' : ''}" style="cursor:pointer; font-size:10px; flex-shrink:0;">
+                  ${r.waterNotifEnabled ? '🔔 Notif ON' : '🔔 Activer'}
                 </button>
-              `).join('')}
+                <button id="btn-water-notif-test" type="button" class="btn-ghost" style="width:auto; flex-shrink:0; padding:3px 7px; font-size:10px;">
+                  Tester
+                </button>
+              </div>
             </div>
-            <button id="btn-water-notif-toggle" type="button" class="badge ${r.waterNotifEnabled ? 'badge-success' : ''}" style="cursor:pointer; font-size:10px; flex-shrink:0;">
-              ${r.waterNotifEnabled ? '🔔 Notif ON' : '🔔 Notif'}
-            </button>
+            <div id="water-notif-status" class="text-xs muted hidden" style="font-size:10.5px; line-height:1.35;"></div>
+            <div class="row-between" style="gap:6px;">
+              <span class="text-xs muted" style="font-size:10px; line-height:1.3;">
+                📱 Appli ouverte/en fond : notif Android directe · Appli fermée :
+              </span>
+              <button id="btn-water-ics" type="button" class="btn-ghost" style="width:auto; flex-shrink:0; padding:3px 8px; font-size:10px; white-space:nowrap;">
+                📅 Rappels Agenda
+              </button>
+            </div>
           </div>
 
           <div style="padding-top:10px; border-top:1px solid var(--border);" class="stack-sm">
@@ -1178,19 +1192,81 @@ window.FORGE_ROUTINE = (() => {
       });
     });
 
+    const notifStatusEl = document.getElementById('water-notif-status');
+    const showNotifStatus = (text, isOk = false) => {
+      if (!notifStatusEl) return;
+      notifStatusEl.textContent = text;
+      notifStatusEl.style.color = isOk ? '#4ade80' : '#fbbf24';
+      notifStatusEl.classList.remove('hidden');
+    };
+
     const notifBtn = document.getElementById('btn-water-notif-toggle');
     if (notifBtn) {
       notifBtn.addEventListener('click', async () => {
-        if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
-          try {
-            const perm = await Notification.requestPermission();
-            r.waterNotifEnabled = perm === 'granted';
-          } catch (e) {}
+        if (!window.FORGE_EXTRAS || !window.FORGE_EXTRAS.requestNativeNotificationPermission) return;
+        if (!r.waterNotifEnabled || (typeof Notification !== 'undefined' && Notification.permission !== 'granted')) {
+          const permRes = await window.FORGE_EXTRAS.requestNativeNotificationPermission();
+          r.waterNotifEnabled = Boolean(permRes.granted);
+          ctx.saveState();
+          if (permRes.granted) {
+            const sendRes = await window.FORGE_EXTRAS.sendNativeNotification(
+              'FORGE — Notifications activées ✓',
+              `Rappels d’eau, fin de repos et étapes de jeûne prêts !`,
+              { tag: 'forge-notif-enabled' }
+            );
+            renderRoutineView(ctx);
+            const el = document.getElementById('water-notif-status');
+            if (el) {
+              el.textContent = sendRes.ok
+                ? '✓ Notification système envoyée dans la barre Android !'
+                : (sendRes.msg || 'Permission accordée.');
+              el.style.color = sendRes.ok ? '#4ade80' : '#fbbf24';
+              el.classList.remove('hidden');
+            }
+          } else {
+            showNotifStatus(`⚠️ ${permRes.msg}`, false);
+          }
         } else {
-          r.waterNotifEnabled = !r.waterNotifEnabled;
+          r.waterNotifEnabled = false;
+          ctx.saveState();
+          renderRoutineView(ctx);
         }
-        ctx.saveState();
-        renderRoutineView(ctx);
+      });
+    }
+
+    const notifTestBtn = document.getElementById('btn-water-notif-test');
+    if (notifTestBtn) {
+      notifTestBtn.addEventListener('click', async () => {
+        if (!window.FORGE_EXTRAS) return;
+        if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
+          const permRes = await window.FORGE_EXTRAS.requestNativeNotificationPermission();
+          r.waterNotifEnabled = Boolean(permRes.granted);
+          ctx.saveState();
+          if (!permRes.granted) {
+            showNotifStatus(`⚠️ ${permRes.msg}`, false);
+            return;
+          }
+        }
+        const res = await window.FORGE_EXTRAS.sendNativeNotification(
+          'FORGE — Test Notification 💧🔥',
+          'Si tu vois cette alerte dans ta barre Android, tout fonctionne parfaitement !',
+          { tag: `forge-test-${Date.now()}` }
+        );
+        if (res.ok) {
+          showNotifStatus('✓ Notification système envoyée (regarde en haut de ton écran) !', true);
+        } else {
+          showNotifStatus(`⚠️ ${res.msg || 'Notification bloquée sur l’appareil.'}`, false);
+        }
+      });
+    }
+
+    const icsBtn = document.getElementById('btn-water-ics');
+    if (icsBtn) {
+      icsBtn.addEventListener('click', () => {
+        if (window.FORGE_EXTRAS && window.FORGE_EXTRAS.downloadHydrationCalendarIcs) {
+          window.FORGE_EXTRAS.downloadHydrationCalendarIcs(r.waterReminderMin || 90);
+          showNotifStatus('📅 Fichier FORGE-rappels-eau.ics téléchargé : ouvre-le pour ajouter les rappels quotidiens dans ton Agenda Android (sonne même appli fermée).', true);
+        }
       });
     }
 
