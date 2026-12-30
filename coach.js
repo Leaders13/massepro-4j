@@ -285,8 +285,22 @@ window.FORGE_COACH = (() => {
 
   const PAIN_MAP = Object.fromEntries(PAIN_ZONES.map(z => [z.id, z]));
 
+  const WEIGH_IN_FREQS = [
+    { days: 7, short: '1× / sem.', label: 'Chaque semaine', tag: 'Recommandé' },
+    { days: 14, short: '1× / 2 sem.', label: 'Toutes les 2 sem.', tag: 'Sans stress' },
+    { days: 30, short: '1× / mois', label: '1 fois par mois', tag: 'Maintien' }
+  ];
+
+  const WEIGH_IN_DAYS = [
+    { idx: 0, short: 'Dim.', full: 'Dimanche', ics: 'SU' },
+    { idx: 1, short: 'Lun.', full: 'Lundi', ics: 'MO' },
+    { idx: 3, short: 'Mer.', full: 'Mercredi', ics: 'WE' },
+    { idx: 5, short: 'Ven.', full: 'Vendredi', ics: 'FR' },
+    { idx: 6, short: 'Sam.', full: 'Samedi', ics: 'SA' }
+  ];
+
   /* ============================================================
-     3. ÉTAT PERSISTANT & MIGRATION DOUCE v29
+     3. ÉTAT PERSISTANT & MIGRATION DOUCE v29–v30
      ============================================================ */
   function ensureCoachState(appState) {
     if (!appState.coach || typeof appState.coach !== 'object') {
@@ -304,7 +318,194 @@ window.FORGE_COACH = (() => {
     if (typeof c.lastSummary !== 'string') {
       c.lastSummary = 'Semaine 1 · Reprise douce active : 0 Drop Set imposé, focus technique et sensations propres.';
     }
+    // Suivi Pesée Pro (v30) : 7j (Chaque semaine, recommandé) par défaut, Dimanche matin
+    if (![7, 14, 30].includes(Number(c.weighInFreqDays))) c.weighInFreqDays = 7;
+    if (![0, 1, 2, 3, 4, 5, 6].includes(Number(c.weighInDay))) c.weighInDay = 0;
+    if (typeof c.lastWeighInAt !== 'number') c.lastWeighInAt = 0;
+    if (typeof c.lastWeighInFeedback !== 'string') c.lastWeighInFeedback = '';
+    if (typeof c.lastWeighInNotifiedIso !== 'string') c.lastWeighInNotifiedIso = '';
     return c;
+  }
+
+  function getWeighInStatus(appState) {
+    const c = ensureCoachState(appState);
+    const weighIns = (appState.profile && Array.isArray(appState.profile.weighIns)) ? appState.profile.weighIns : [];
+    const waistLogs = (appState.profile && Array.isArray(appState.profile.waistLogs)) ? appState.profile.waistLogs : [];
+    const latestEntry = weighIns[0] || null;
+    const lastAt = Number(latestEntry?.at || c.lastWeighInAt || 0);
+    const freqDays = Number(c.weighInFreqDays) || 7;
+    const freqObj = WEIGH_IN_FREQS.find(f => f.days === freqDays) || WEIGH_IN_FREQS[0];
+    const dayObj = WEIGH_IN_DAYS.find(d => d.idx === c.weighInDay) || WEIGH_IN_DAYS[0];
+
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const lastDayStart = lastAt > 0
+      ? new Date(new Date(lastAt).getFullYear(), new Date(lastAt).getMonth(), new Date(lastAt).getDate()).getTime()
+      : 0;
+    const loggedToday = lastDayStart > 0 && lastDayStart === todayStart;
+    const daysSince = lastDayStart > 0 ? Math.max(0, Math.round((todayStart - lastDayStart) / 86400000)) : null;
+
+    let isDueToday = false;
+    let daysUntil = 0;
+    if (loggedToday) {
+      isDueToday = false;
+      daysUntil = freqDays;
+    } else if (daysSince === null) {
+      // Never weighed in yet -> prompt cleanly on chosen day or immediately so user can record baseline
+      isDueToday = true;
+      daysUntil = 0;
+    } else if (daysSince >= freqDays) {
+      isDueToday = true;
+      daysUntil = 0;
+    } else if (freqDays === 7 && now.getDay() === c.weighInDay && daysSince >= 5) {
+      isDueToday = true;
+      daysUntil = 0;
+    } else {
+      daysUntil = Math.max(1, freqDays - daysSince);
+      if (freqDays === 7) {
+        const diffDow = (c.weighInDay - now.getDay() + 7) % 7;
+        if (diffDow > 0 && diffDow <= 7) daysUntil = diffDow;
+      }
+    }
+
+    const nextDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysUntil);
+    const nextDateLabel = nextDate.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+
+    const lastWaistAt = Number(waistLogs[0]?.at || 0);
+    const waistRecommended = !lastWaistAt || ((Date.now() - lastWaistAt) >= 13 * 86400000);
+
+    return {
+      freqDays,
+      freqObj,
+      dayObj,
+      lastAt,
+      daysSince,
+      loggedToday,
+      isDueToday,
+      daysUntil,
+      nextDateLabel,
+      waistRecommended,
+      latestKg: latestEntry ? Number(latestEntry.kg) : Number(appState.profile?.weightKg || 80)
+    };
+  }
+
+  function logProWeighIn(appState, kgRaw, waistRaw) {
+    const c = ensureCoachState(appState);
+    const kg = Math.max(35, Math.min(250, +(Number(kgRaw) || 0).toFixed(1)));
+    if (!kg || Number.isNaN(kg)) return null;
+
+    if (!appState.profile) appState.profile = { weighIns: [], waistLogs: [] };
+    if (!Array.isArray(appState.profile.weighIns)) appState.profile.weighIns = [];
+    if (!Array.isArray(appState.profile.waistLogs)) appState.profile.waistLogs = [];
+
+    const prevEntry = appState.profile.weighIns[0] || null;
+    const prevKg = prevEntry ? Number(prevEntry.kg) : Number(appState.profile.weightKg || kg);
+    const prevWaist = appState.profile.waistLogs[0] ? Number(appState.profile.waistLogs[0].cm) : null;
+
+    const now = Date.now();
+    const dateLabel = new Date(now).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+
+    if (!appState.profile.startWeightKg) appState.profile.startWeightKg = kg;
+    appState.profile.weightKg = kg;
+    appState.profile.configured = true;
+    appState.welcomeDismissed = true;
+    appState.profile.weighIns.unshift({ date: dateLabel, kg, at: now });
+    if (appState.profile.weighIns.length > 40) appState.profile.weighIns.pop();
+
+    let waistDelta = null;
+    const waistCm = Number(waistRaw);
+    if (!Number.isNaN(waistCm) && waistCm >= 45 && waistCm <= 200) {
+      const cleanW = +waistCm.toFixed(1);
+      appState.profile.waistCm = cleanW;
+      appState.profile.waistLogs.unshift({ date: dateLabel, cm: cleanW, at: now });
+      if (appState.profile.waistLogs.length > 40) appState.profile.waistLogs.pop();
+      if (prevWaist !== null) waistDelta = +(cleanW - prevWaist).toFixed(1);
+    }
+
+    c.lastWeighInAt = now;
+    const deltaKg = prevEntry ? +(kg - prevKg).toFixed(1) : 0;
+    const goal = appState.goal || 'cut';
+
+    let feedback = '';
+    if (!prevEntry) {
+      feedback = `⚖️ Poids de référence enregistré (${kg} kg) ! Prochain bilan dans ${c.weighInFreqDays} jours, toujours à jeun le matin.`;
+    } else if (goal === 'cut') {
+      if (deltaKg <= -0.3 && deltaKg >= -1.2) {
+        feedback = `🔥 Rythme idéal (${deltaKg} kg) ! Perte de gras propre tout en gardant ton muscle — garde tes calories actuelles !`;
+      } else if (deltaKg < -1.2) {
+        feedback = `⚡ Grosse baisse (${deltaKg} kg) ! Très courant au début (eau + glycogène). Assure bien tes protéines et ton hydratation.`;
+      } else if (waistDelta !== null && waistDelta < 0) {
+        feedback = `🎯 Balance ${deltaKg >= 0 ? `+${deltaKg}` : deltaKg} kg mais tour de taille ${waistDelta} cm : tu perds du gras pendant que tes muscles se gorgent !`;
+      } else if (deltaKg <= 0.6 && c.weekNumber <= 3) {
+        feedback = `💪 Balance stable (${deltaKg >= 0 ? `+${deltaKg}` : deltaKg} kg) — 100 % normal à la reprise muscu (rétention d’eau musculaire). Garde le cap !`;
+      } else if (deltaKg > 0.6) {
+        feedback = `⚖️ +${deltaKg} kg sur la période : vérifie tes extras/boissons ou baisse légèrement de ~150 kcal cette semaine.`;
+      } else {
+        feedback = `✓ Poids suivi (${kg} kg, ${deltaKg >= 0 ? `+${deltaKg}` : deltaKg} kg) — la régularité paie toujours !`;
+      }
+    } else if (goal === 'bulk') {
+      if (deltaKg >= 0.2 && deltaKg <= 0.7) {
+        feedback = `💪 Prise de masse propre (+${deltaKg} kg) ! Surplus maîtrisé, tu fabriques du muscle sans gras inutile.`;
+      } else if (deltaKg < 0.1) {
+        feedback = `🍽️ Poids stable (${deltaKg} kg) : ajoute ~200 kcal/jour (glucides ou collation) pour relancer la prise de masse.`;
+      } else {
+        feedback = `⚡ +${deltaKg} kg : bon boost, surveille ton tour de taille pour garder une prise propre.`;
+      }
+    } else {
+      feedback = `⚖️ Recomp en cours (${kg} kg, ${deltaKg >= 0 ? `+${deltaKg}` : deltaKg} kg)${waistDelta !== null ? ` · taille ${waistDelta > 0 ? `+${waistDelta}` : waistDelta} cm` : ''} — continue !`;
+    }
+
+    c.lastWeighInFeedback = feedback;
+    return { kg, deltaKg, waistDelta, feedback };
+  }
+
+  function downloadWeighInCalendarIcs(freqDays = 7, weighInDay = 0) {
+    const dayObj = WEIGH_IN_DAYS.find(d => d.idx === weighInDay) || WEIGH_IN_DAYS[0];
+    const now = new Date();
+    const diff = (dayObj.idx - now.getDay() + 7) % 7;
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + (diff === 0 ? 7 : diff));
+    const pad = n => String(n).padStart(2, '0');
+    const ymd = `${next.getFullYear()}${pad(next.getMonth() + 1)}${pad(next.getDate())}`;
+    const stamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}T080000Z`;
+    const rrule = freqDays === 30
+      ? `RRULE:FREQ=MONTHLY;BYMONTHDAY=${next.getDate()}`
+      : freqDays === 14
+        ? `RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=${dayObj.ics}`
+        : `RRULE:FREQ=WEEKLY;BYDAY=${dayObj.ics}`;
+
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//FORGE//Pesee Pro//FR',
+      'CALSCALE:GREGORIAN',
+      'BEGIN:VEVENT',
+      `UID:forge-weighin-${Date.now()}@forge.app`,
+      `DTSTAMP:${stamp}`,
+      `DTSTART:${ymd}T080000`,
+      `DTEND:${ymd}T081000`,
+      rrule,
+      'SUMMARY:⚖️ FORGE — Jour de pesée à jeun',
+      'DESCRIPTION:Pèse-toi à jeun juste après les toilettes et note ton poids dans FORGE !',
+      'BEGIN:VALARM',
+      'TRIGGER:PT0M',
+      'ACTION:DISPLAY',
+      'DESCRIPTION:⚖️ FORGE — C’est ton matin de pesée !',
+      'END:VALARM',
+      'END:VEVENT',
+      'END:VCALENDAR'
+    ].join('\r\n');
+
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `FORGE-pesee-${freqDays}j.ics`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 600);
   }
 
   function getActivePainEntries(appState) {
@@ -408,6 +609,7 @@ window.FORGE_COACH = (() => {
   let uiState = {
     painDrawerOpen: false,
     checkinOpen: false,
+    weighInDrawerOpen: false,
     selectedPainSeverity: 'mild',
     checkinForm: {
       feel: 'ok',       // easy | ok | hard | exhausted
@@ -566,6 +768,7 @@ window.FORGE_COACH = (() => {
 
     const f = uiState.checkinForm;
     const preview = uiState.checkinOpen ? computeWeeklyAdaptation(appState, f) : null;
+    const wi = getWeighInStatus(appState);
 
     return `
       <section class="card card-compact stack-sm" id="forge-coach-card" style="border-color:${activePains.length ? 'rgba(251,191,36,0.42)' : 'rgba(255,255,255,0.1)'};">
@@ -591,6 +794,84 @@ window.FORGE_COACH = (() => {
             🩹 ${activePains.length ? `Douleurs (${activePains.length})` : 'Signaler une douleur'}
           </button>
         </div>
+
+        <!-- SUIVI PESÉE PRO (v30) : RAPPEL UNIQUEMENT LE BON JOUR + RYTHME 7J / 14J / 30J -->
+        ${wi.isDueToday && !uiState.weighInDrawerOpen ? `
+          <div class="subpanel stack-sm" style="padding:9px 10px; border-color:rgba(56,189,248,0.42); background:rgba(56,189,248,0.08);">
+            <div class="row-between" style="gap:6px;">
+              <div class="min-w-0">
+                <div class="text-xs" style="font-weight:900; color:#7dd3fc;">⚖️ C’est ton jour de pesée !</div>
+                <div class="text-xs muted" style="font-size:10.5px;">À jeun le matin après les toilettes · ${wi.freqObj.short}</div>
+              </div>
+              <button id="btn-toggle-weighin-drawer" type="button" class="btn-ghost" style="width:auto; flex-shrink:0; padding:3px 8px; font-size:10.5px;">⚙️ Rythme</button>
+            </div>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <input id="input-coach-weighin-kg" type="number" step="0.1" min="35" max="250" class="form-input tabular" value="${wi.latestKg}" style="flex:1; min-width:0; padding:7px 9px; font-size:13px; font-weight:800;" placeholder="Poids (kg)" aria-label="Poids en kg" />
+              <input id="input-coach-weighin-waist" type="number" step="0.5" min="45" max="200" class="form-input tabular" value="${appState.profile?.waistCm || ''}" style="flex:1; min-width:0; padding:7px 9px; font-size:12px;" placeholder="${wi.waistRecommended ? 'Taille cm (reco)' : 'Taille cm (opt.)'}" aria-label="Tour de taille en cm" />
+              <button id="btn-save-coach-weighin" type="button" class="btn btn-primary" style="width:auto; flex-shrink:0; padding:8px 12px; font-size:12px; white-space:nowrap;">✓ OK</button>
+            </div>
+          </div>
+        ` : `
+          <div class="row-between" style="padding:6px 9px; border-radius:11px; background:rgba(255,255,255,0.025); border:1px solid var(--border); gap:6px;">
+            <div class="text-xs muted truncate" style="font-size:11px;">
+              ⚖️ ${wi.loggedToday
+                ? `<strong style="color:#4ade80;">Pesée faite aujourd’hui ✓</strong> · Prochaine dans ${wi.daysUntil} j`
+                : `Prochaine pesée : <strong style="color:var(--fg);">dans ${wi.daysUntil} j</strong> (${wi.nextDateLabel}) · ${wi.freqObj.short}`}
+            </div>
+            <button id="btn-toggle-weighin-drawer" type="button" class="btn-ghost" style="width:auto; flex-shrink:0; padding:3px 8px; font-size:10.5px;">
+              ${uiState.weighInDrawerOpen ? 'Fermer ✕' : '⚙️ Pesée'}
+            </button>
+          </div>
+        `}
+
+        ${c.lastWeighInFeedback && !uiState.weighInDrawerOpen ? `
+          <div class="text-xs" style="padding:6px 9px; border-radius:9px; background:rgba(34,197,94,0.09); border:1px solid rgba(34,197,94,0.3); color:#bbf7d0; line-height:1.35;">
+            ${escapeHtml(c.lastWeighInFeedback)}
+          </div>
+        ` : ''}
+
+        ${uiState.weighInDrawerOpen ? `
+          <div class="subpanel stack-sm" style="padding:10px; border-color:rgba(56,189,248,0.42);">
+            <div class="row-between">
+              <span class="text-xs" style="font-weight:900; color:#7dd3fc;">⚖️ Rythme de pesée & suivi Pro</span>
+              <button id="btn-close-weighin-drawer" type="button" class="text-xs muted" style="font-weight:800;">✕</button>
+            </div>
+            <div class="text-xs muted" style="font-size:11px;">1. Fréquence recommandée :</div>
+            <div class="grid-3" style="gap:5px;">
+              ${WEIGH_IN_FREQS.map(fr => `
+                <button type="button" class="chip wi-freq-btn ${c.weighInFreqDays === fr.days ? 'active' : ''}" data-wfreq="${fr.days}" style="padding:6px 4px; font-size:10.5px; text-align:center;">
+                  <div style="font-weight:800;">${fr.short}</div>
+                  <div style="font-size:9px; opacity:0.8;">${fr.tag}</div>
+                </button>
+              `).join('')}
+            </div>
+
+            ${c.weighInFreqDays !== 30 ? `
+              <div class="text-xs muted" style="font-size:11px; margin-top:2px;">2. Jour préféré (à jeun le matin) :</div>
+              <div style="display:flex; flex-wrap:wrap; gap:5px;">
+                ${WEIGH_IN_DAYS.map(d => `
+                  <button type="button" class="chip wi-day-btn ${c.weighInDay === d.idx ? 'active' : ''}" data-wday="${d.idx}" style="padding:4px 9px; font-size:11px;">
+                    ${d.short}
+                  </button>
+                `).join('')}
+              </div>
+            ` : ''}
+
+            <div class="text-xs muted" style="font-size:11px; margin-top:2px;">3. Enregistrer une pesée maintenant :</div>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <input id="input-coach-weighin-kg" type="number" step="0.1" min="35" max="250" class="form-input tabular" value="${wi.latestKg}" style="flex:1; min-width:0; padding:7px 9px; font-size:13px; font-weight:800;" placeholder="Poids (kg)" />
+              <input id="input-coach-weighin-waist" type="number" step="0.5" min="45" max="200" class="form-input tabular" value="${appState.profile?.waistCm || ''}" style="flex:1; min-width:0; padding:7px 9px; font-size:12px;" placeholder="Taille cm (opt.)" />
+              <button id="btn-save-coach-weighin" type="button" class="btn btn-primary" style="width:auto; flex-shrink:0; padding:8px 12px; font-size:12px; white-space:nowrap;">✓ OK</button>
+            </div>
+
+            <div class="row-between" style="padding-top:4px; border-top:1px dashed var(--border); gap:6px;">
+              <span class="text-xs muted" style="font-size:10px;">Rappel 8h même appli fermée :</span>
+              <button id="btn-weighin-ics" type="button" class="btn-ghost" style="width:auto; flex-shrink:0; padding:4px 9px; font-size:10.5px; white-space:nowrap;">
+                📅 Ajouter à l’Agenda
+              </button>
+            </div>
+          </div>
+        ` : ''}
 
         <!-- ACTIVE PAIN SUMMARY + CONCRETE ANTI-PAIN SOLUTIONS -->
         ${activePains.length > 0 && !uiState.painDrawerOpen ? `
@@ -869,13 +1150,83 @@ window.FORGE_COACH = (() => {
         ctx.rerenderToday();
       });
     });
+
+    // Suivi Pesée Pro (v30)
+    const wiToggle = document.getElementById('btn-toggle-weighin-drawer');
+    const wiClose = document.getElementById('btn-close-weighin-drawer');
+    if (wiToggle) {
+      wiToggle.addEventListener('click', () => {
+        uiState.weighInDrawerOpen = !uiState.weighInDrawerOpen;
+        if (uiState.weighInDrawerOpen) {
+          uiState.checkinOpen = false;
+          uiState.painDrawerOpen = false;
+        }
+        ctx.rerenderToday();
+      });
+    }
+    if (wiClose) {
+      wiClose.addEventListener('click', () => {
+        uiState.weighInDrawerOpen = false;
+        ctx.rerenderToday();
+      });
+    }
+
+    document.querySelectorAll('.wi-freq-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const d = Number(btn.dataset.wfreq);
+        if ([7, 14, 30].includes(d)) {
+          c.weighInFreqDays = d;
+          ctx.saveState();
+          ctx.rerenderToday();
+        }
+      });
+    });
+
+    document.querySelectorAll('.wi-day-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const d = Number(btn.dataset.wday);
+        if (!Number.isNaN(d) && d >= 0 && d <= 6) {
+          c.weighInDay = d;
+          ctx.saveState();
+          ctx.rerenderToday();
+        }
+      });
+    });
+
+    const saveWiBtn = document.getElementById('btn-save-coach-weighin');
+    if (saveWiBtn) {
+      saveWiBtn.addEventListener('click', () => {
+        const kgVal = document.getElementById('input-coach-weighin-kg')?.value;
+        const waistVal = document.getElementById('input-coach-weighin-waist')?.value;
+        const res = logProWeighIn(ctx.appState, kgVal, waistVal);
+        if (res) {
+          uiState.weighInDrawerOpen = false;
+          if (ctx.markTodayActive) ctx.markTodayActive();
+          ctx.saveState();
+          if (ctx.soundSetDone) ctx.soundSetDone();
+          ctx.rerenderToday();
+        }
+      });
+    }
+
+    const wiIcsBtn = document.getElementById('btn-weighin-ics');
+    if (wiIcsBtn) {
+      wiIcsBtn.addEventListener('click', () => {
+        downloadWeighInCalendarIcs(c.weighInFreqDays, c.weighInDay);
+      });
+    }
   }
 
   return {
     COACH_LEVELS,
     SEVERITY_META,
     PAIN_ZONES,
+    WEIGH_IN_FREQS,
+    WEIGH_IN_DAYS,
     ensureCoachState,
+    getWeighInStatus,
+    logProWeighIn,
+    downloadWeighInCalendarIcs,
     getActivePainEntries,
     getRecommendedModeForExercise,
     getDropStageCount,

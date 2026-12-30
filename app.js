@@ -1776,6 +1776,7 @@
         appState,
         EXERCISES,
         saveState,
+        markTodayActive,
         soundSetDone,
         rerenderToday: () => renderTodayView(),
         startGuidedRecovery
@@ -5155,15 +5156,20 @@
 
     document.getElementById('btn-log-weight').addEventListener('click', () => {
       const w = Math.max(35, Number(document.getElementById('prof-weight').value) || appState.profile.weightKg);
-      if (!appState.profile.startWeightKg) appState.profile.startWeightKg = w;
-      appState.profile.weightKg = w;
-      appState.profile.configured = true;
-      appState.welcomeDismissed = true;
-      appState.profile.weighIns.unshift({
-        date: new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }),
-        kg: w
-      });
-      if (appState.profile.weighIns.length > 30) appState.profile.weighIns.pop();
+      if (window.FORGE_COACH && window.FORGE_COACH.logProWeighIn) {
+        window.FORGE_COACH.logProWeighIn(appState, w, null);
+      } else {
+        if (!appState.profile.startWeightKg) appState.profile.startWeightKg = w;
+        appState.profile.weightKg = w;
+        appState.profile.configured = true;
+        appState.welcomeDismissed = true;
+        appState.profile.weighIns.unshift({
+          date: new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }),
+          kg: w,
+          at: Date.now()
+        });
+        if (appState.profile.weighIns.length > 30) appState.profile.weighIns.pop();
+      }
       markTodayActive();
       saveState();
       renderProfileView();
@@ -5175,7 +5181,8 @@
       appState.profile.waistCm = +cm.toFixed(1);
       appState.profile.waistLogs.unshift({
         date: new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }),
-        cm: +cm.toFixed(1)
+        cm: +cm.toFixed(1),
+        at: Date.now()
       });
       if (appState.profile.waistLogs.length > 30) appState.profile.waistLogs.pop();
       saveState();
@@ -5731,6 +5738,22 @@
       if (stageId) lastNotifiedFastStageId = stageId;
     } else {
       lastNotifiedFastStageId = null;
+    }
+
+    // 3. Weigh-in day reminder (once per weigh-in day)
+    if (window.FORGE_COACH && window.FORGE_COACH.getWeighInStatus) {
+      const c = window.FORGE_COACH.ensureCoachState(appState);
+      const wi = window.FORGE_COACH.getWeighInStatus(appState);
+      const iso = todayIsoKey();
+      if (wi.isDueToday && c.lastWeighInNotifiedIso !== iso) {
+        c.lastWeighInNotifiedIso = iso;
+        saveState();
+        window.FORGE_EXTRAS.sendNativeNotification(
+          '⚖️ FORGE — C’est ton jour de pesée !',
+          'Pèse-toi à jeun ce matin (après les toilettes) et enregistre ton poids dans FORGE.',
+          { tag: 'forge-weighin-day' }
+        );
+      }
     }
   }
   setInterval(runGlobalAlertsCheck, 30000);
