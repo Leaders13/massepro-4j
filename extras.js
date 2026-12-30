@@ -113,7 +113,9 @@ window.FORGE_EXTRAS = (() => {
         reps: chosenFocus === 'burn' ? '12–15' : '10–12',
         restSec: durCfg.restSec,
         forcedMode: styleMode === 'pro'
-          ? (EXERCISES && EXERCISES[exId] && EXERCISES[exId].defaultMode) || proCycle[idx % proCycle.length]
+          ? (window.FORGE_COACH
+              ? window.FORGE_COACH.getRecommendedModeForExercise(appState, exId)
+              : ((EXERCISES && EXERCISES[exId] && EXERCISES[exId].defaultMode) || 'straight'))
           : styleMode
       }))
     };

@@ -89,7 +89,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Haut · Dos',
       primaryMuscles: ['Grand dorsal', 'Rhomboïdes'],
       secondaryMuscles: ['Trapèzes moyens', 'Biceps'],
-      defaultMode: 'reverse_pyramid',
+      defaultMode: 'straight',
       tempo: '2-1-1',
       phases: ['Étirement contrôlé', 'Tirage coudes arrière'],
       variants: [
@@ -149,7 +149,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Haut · Épaules',
       primaryMuscles: ['Deltoïdes ant. & moyens'],
       secondaryMuscles: ['Triceps', 'Gainage'],
-      defaultMode: 'reverse_pyramid',
+      defaultMode: 'straight',
       tempo: '2-0-1',
       phases: ['Descente clavicules', 'Poussée au-dessus'],
       variants: [
@@ -366,7 +366,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Bas · Quadriceps',
       primaryMuscles: ['Quadriceps', 'Fessiers'],
       secondaryMuscles: ['Ischio-jambiers'],
-      defaultMode: 'pyramid_full',
+      defaultMode: 'straight',
       tempo: '2-1-1',
       phases: ['Flexion 90°', 'Poussée du chariot'],
       variants: [
@@ -422,7 +422,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Bas · Mollets',
       primaryMuscles: ['Mollets (Gastrocnémiens)'],
       secondaryMuscles: ['Soléaires'],
-      defaultMode: 'drop_set',
+      defaultMode: 'straight',
       tempo: '2-2-1',
       phases: ['Étirement talon bas', 'Montée sur pointes'],
       variants: [
@@ -478,7 +478,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Haut · Pectoraux',
       primaryMuscles: ['Haut des pectoraux'],
       secondaryMuscles: ['Deltoïdes ant.', 'Triceps'],
-      defaultMode: 'pyramid_full',
+      defaultMode: 'straight',
       tempo: '2-1-1',
       phases: ['Descente contrôlée', 'Poussée convergente'],
       variants: [
@@ -534,7 +534,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Haut · Dos',
       primaryMuscles: ['Grand dorsal'],
       secondaryMuscles: ['Biceps', 'Rhomboïdes'],
-      defaultMode: 'reverse_pyramid',
+      defaultMode: 'straight',
       tempo: '2-1-1',
       phases: ['Étirement bras hauts', 'Tirage clavicules'],
       variants: [
@@ -590,7 +590,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Haut · Pectoraux',
       primaryMuscles: ['Pectoraux (étirement)'],
       secondaryMuscles: ['Deltoïdes ant.'],
-      defaultMode: 'drop_set',
+      defaultMode: 'straight',
       tempo: '3-1-1',
       phases: ['Ouverture en arc', 'Fermeture poitrine'],
       variants: [
@@ -646,7 +646,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Haut · Bras',
       primaryMuscles: ['Biceps brachial'],
       secondaryMuscles: ['Brachial', 'Avant-bras'],
-      defaultMode: 'drop_set',
+      defaultMode: 'straight',
       tempo: '2-1-1',
       phases: ['Descente lente', 'Flexion coudes fixes'],
       variants: [
@@ -702,7 +702,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Haut · Bras',
       primaryMuscles: ['Triceps (chefs lat. & médial)'],
       secondaryMuscles: ['Anconé'],
-      defaultMode: 'drop_set',
+      defaultMode: 'straight',
       tempo: '2-1-1',
       phases: ['Retour à 90°', 'Extension vers le bas'],
       variants: [
@@ -799,7 +799,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Bas · Ischios',
       primaryMuscles: ['Ischio-jambiers'],
       secondaryMuscles: ['Mollets'],
-      defaultMode: 'drop_set',
+      defaultMode: 'straight',
       tempo: '2-1-1',
       phases: ['Extension contrôlée', 'Flexion fessiers'],
       variants: [
@@ -841,7 +841,7 @@ window.MASSEPRO_DATA = (() => {
       category: 'Bas · Quadriceps',
       primaryMuscles: ['Quadriceps (isolation)'],
       secondaryMuscles: ['Droit fémoral'],
-      defaultMode: 'drop_set',
+      defaultMode: 'straight',
       tempo: '2-1-1',
       phases: ['Descente contrôlée', 'Extension complète'],
       variants: [

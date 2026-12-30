@@ -59,14 +59,14 @@
     if (window.FORGE_NUTRITION) window.FORGE_NUTRITION.ensureNutritionState(st);
     if (window.FORGE_ROUTINE) window.FORGE_ROUTINE.ensureRoutineState(st);
     if (window.FORGE_RECOVERY) window.FORGE_RECOVERY.ensureRecoveryState(st);
-    if (!st.proSchemesV28Applied) {
-      Object.entries(st.exPrefs || {}).forEach(([exId, pref]) => {
-        const ex = EXERCISES[exId];
-        if (ex && pref && pref.mode === 'pyramid_up' && ex.defaultMode && ex.defaultMode !== 'pyramid_up') {
-          pref.mode = ex.defaultMode;
-        }
-      });
-      st.proSchemesV28Applied = true;
+    if (window.FORGE_COACH) {
+      window.FORGE_COACH.ensureCoachState(st);
+      if (!st.coachV29Applied) {
+        st.coach.level = 1;
+        st.coach.deloadActive = false;
+        window.FORGE_COACH.applyCoachLevelToAllExercises(st, EXERCISES);
+        st.coachV29Applied = true;
+      }
     }
     return st;
   }
@@ -418,14 +418,21 @@
   }
 
   function getEffectiveSets(item) {
-    return appState.expressMode ? Math.min(3, item.sets) : item.sets;
+    let s = appState.expressMode ? Math.min(3, item.sets) : item.sets;
+    if (appState.coach && appState.coach.deloadActive && s >= 4) {
+      s = s - 1;
+    }
+    return s;
   }
 
   function getEffectiveRestSec(plan, item, pref) {
+    const coachBonus = (appState.coach && Number(appState.coach.restBonusSec)) || 0;
     if (appState.expressMode) return 60;
     const pace = REST_PACES[appState.restPace] || REST_PACES.balanced;
-    if (pace.id === 'strength') return pref ? pref.restSec : item.restSec;
-    return plan.tag === 'Force' ? pace.forceSec : pace.volumeSec;
+    const base = pace.id === 'strength'
+      ? (pref ? pref.restSec : item.restSec)
+      : (plan.tag === 'Force' ? pace.forceSec : pace.volumeSec);
+    return Math.min(240, base + coachBonus);
   }
 
   function getEffectiveDurationMin(plan) {
@@ -535,6 +542,7 @@
           isDrop: false
         });
       }
+      const dropStages = window.FORGE_COACH ? window.FORGE_COACH.getDropStageCount(appState) : 2;
       const drop1W = w0 > 0 ? Math.max(step, roundToStep(w0 * 0.75, step)) : 0;
       const drop2W = w0 > 0 ? Math.max(step, roundToStep(w0 * 0.55, step)) : 0;
       sets.push({
@@ -547,18 +555,20 @@
         isDrop: true,
         dropPct: 25
       });
-      sets.push({
-        weight: +(drop2W >= sets[sets.length - 1].weight && sets[sets.length - 1].weight > step
-          ? +(sets[sets.length - 1].weight - step).toFixed(1)
-          : drop2W).toFixed(1),
-        reps: baseReps + 2,
-        targetReps: baseReps + 2,
-        role: '🔥 Drop −45 % (échec)',
-        done: false,
-        rpe: 'ok',
-        isDrop: true,
-        dropPct: 45
-      });
+      if (dropStages >= 2) {
+        sets.push({
+          weight: +(drop2W >= sets[sets.length - 1].weight && sets[sets.length - 1].weight > step
+            ? +(sets[sets.length - 1].weight - step).toFixed(1)
+            : drop2W).toFixed(1),
+          reps: baseReps + 2,
+          targetReps: baseReps + 2,
+          role: '🔥 Drop −45 % (échec)',
+          done: false,
+          rpe: 'ok',
+          isDrop: true,
+          dropPct: 45
+        });
+      }
       return sets;
     }
 
@@ -1507,6 +1517,9 @@
           ? renderWorkoutDayBody(dayObj, isRealToday, estTreadmillKcal, greetingName)
           : renderRestDayBody(dayObj, isRealToday, estTreadmillKcal, estAbsKcal)}
 
+        <!-- COACH ADAPTATIF : NIVEAU + CHECK-IN HEBDO + DOULEURS & SOLUTIONS -->
+        ${window.FORGE_COACH ? window.FORGE_COACH.renderCoachHomeCard(appState, dayObj) : ''}
+
         <!-- 3 EXPRESS ACTIVITY RINGS (Apple Watch / WHOOP style) -->
         ${(() => {
           const rState = window.FORGE_ROUTINE ? window.FORGE_ROUTINE.ensureRoutineState(appState) : null;
@@ -1758,6 +1771,17 @@
       });
     }
 
+    if (window.FORGE_COACH) {
+      window.FORGE_COACH.bindCoachHomeEvents({
+        appState,
+        EXERCISES,
+        saveState,
+        soundSetDone,
+        rerenderToday: () => renderTodayView(),
+        startGuidedRecovery
+      });
+    }
+
     const uncheckDayBtn = document.getElementById('btn-uncheck-day');
     if (uncheckDayBtn) {
       uncheckDayBtn.addEventListener('click', () => {
@@ -1968,24 +1992,39 @@
           const ex = EXERCISES[item.exerciseId];
           const effSets = getEffectiveSets(item);
           const pref = getExPref(item.exerciseId, item.restSec);
-          const sets = buildSmartSets(item.exerciseId, pref.variantId, pref.nextSuggestedStart ?? pref.startWeight, effSets, item.reps, pref.mode);
+          const painAd = window.FORGE_COACH ? window.FORGE_COACH.getExercisePainAdaptation(appState, item.exerciseId) : null;
+          const effVarId = (painAd && painAd.saferVariantId && ex.variants.some(v => v.id === painAd.saferVariantId))
+            ? painAd.saferVariantId
+            : pref.variantId;
+          const effVar = getVariantObj(item.exerciseId, effVarId);
+          const rawStart = pref.nextSuggestedStart ?? pref.startWeight;
+          const effStart = (painAd && painAd.weightFactor < 1 && rawStart > 0)
+            ? Math.max(effVar.stepKg, roundToStep(rawStart * painAd.weightFactor, effVar.stepKg))
+            : rawStart;
+          const sets = buildSmartSets(item.exerciseId, effVarId, effStart, effSets, item.reps, pref.mode);
           const seqStr = sets.map(s => s.isDrop ? `🔥${s.weight}kg` : `${s.weight}kg`).join(' → ');
           const schemeInfo = SCHEME_LABELS[pref.mode] || SCHEME_LABELS.pyramid_up;
           return `
-            <div class="card card-compact stack-sm">
+            <div class="card card-compact stack-sm" ${painAd && painAd.hasPain ? 'style="border-color:rgba(251,191,36,0.4);"' : ''}>
               <div style="display:flex; align-items:center; gap:10px;">
-                <button type="button" class="today-demo-btn" data-ex-id="${ex.id}" data-var-id="${pref.variantId}">
-                  <img src="${pref.variant.img}" alt="${ex.name}" class="exo-thumb" loading="lazy" />
+                <button type="button" class="today-demo-btn" data-ex-id="${ex.id}" data-var-id="${effVarId}">
+                  <img src="${effVar.img}" alt="${ex.name}" class="exo-thumb" loading="lazy" />
                 </button>
                 <div class="min-w-0" style="flex:1;">
                   <div class="text-sm truncate" style="font-weight:800;">${idx + 1}. ${ex.name}</div>
-                  <div class="text-xs muted truncate">${pref.variant.machine}</div>
+                  <div class="text-xs muted truncate">${effVar.machine}</div>
                   <div class="text-xs tabular" style="font-weight:800; margin-top:3px; color:${pref.mode === 'drop_set' ? '#fbbf24' : 'var(--ember)'};">
-                    ${schemeInfo.short} · ${effSets} × ${item.reps} · ${pref.variant.unitLabel}
+                    ${schemeInfo.short} · ${effSets} × ${item.reps} · ${effVar.unitLabel}
                   </div>
                 </div>
-                <button type="button" class="today-demo-btn btn-ghost" data-ex-id="${ex.id}" data-var-id="${pref.variantId}" style="flex-shrink:0;">3D</button>
+                <button type="button" class="today-demo-btn btn-ghost" data-ex-id="${ex.id}" data-var-id="${effVarId}" style="flex-shrink:0;">3D</button>
               </div>
+
+              ${painAd && painAd.hasPain ? `
+                <div class="text-xs" style="padding:5px 8px; border-radius:8px; background:rgba(245,158,11,0.1); border:1px solid rgba(251,191,36,0.35); color:#fde68a; line-height:1.35;">
+                  <strong>🩹 ${painAd.meta.short} :</strong> ${escapeHtml(painAd.primaryTip)}
+                </div>
+              ` : ''}
 
               ${pref.lastSetsSummary ? `
                 <div class="text-xs muted truncate" style="padding:4px 8px; border-radius:8px; background:rgba(56,189,248,0.08); border:1px solid rgba(56,189,248,0.22);">
@@ -2297,20 +2336,33 @@
       showAddExo: false,
       coachNotice: null,
       logs: plan.exercises.map(item => {
+        const ex = EXERCISES[item.exerciseId];
         const pref = getExPref(item.exerciseId, item.restSec);
-        const startW = pref.nextSuggestedStart ?? pref.startWeight;
+        const painAd = window.FORGE_COACH ? window.FORGE_COACH.getExercisePainAdaptation(appState, item.exerciseId) : null;
+        const effVarId = (painAd && painAd.saferVariantId && ex && ex.variants.some(v => v.id === painAd.saferVariantId))
+          ? painAd.saferVariantId
+          : pref.variantId;
+        const effVar = getVariantObj(item.exerciseId, effVarId);
+        const rawStart = pref.nextSuggestedStart ?? pref.startWeight;
+        const coachMult = (appState.coach && appState.coach.loadMultiplier) || 1.0;
+        const painFactor = (painAd && painAd.weightFactor) || 1.0;
+        const totalFactor = Math.min(coachMult, painFactor);
+        const startW = (totalFactor < 1 && rawStart > 0 && effVar)
+          ? Math.max(effVar.stepKg, roundToStep(rawStart * totalFactor, effVar.stepKg))
+          : rawStart;
         const effSets = getEffectiveSets(item);
         const effRest = getEffectiveRestSec(plan, item, pref);
-        const effMode = item.forcedMode && SCHEME_LABELS[item.forcedMode] ? item.forcedMode : pref.mode;
+        let effMode = item.forcedMode && SCHEME_LABELS[item.forcedMode] ? item.forcedMode : pref.mode;
+        if (painAd && painAd.hasPain && effMode === 'drop_set') effMode = 'straight';
         return {
           exerciseId: item.exerciseId,
-          variantId: pref.variantId,
+          variantId: effVarId,
           baseRepsLabel: item.reps,
           baseNumSets: effSets,
           mode: effMode,
           startWeight: startW,
           restSec: effRest,
-          sets: buildSmartSets(item.exerciseId, pref.variantId, startW, effSets, item.reps, effMode)
+          sets: buildSmartSets(item.exerciseId, effVarId, startW, effSets, item.reps, effMode)
         };
       })
     };
@@ -2604,6 +2656,16 @@
           </div>
 
           <div id="live-demo-slot"></div>
+
+          ${(() => {
+            const curPainAd = window.FORGE_COACH ? window.FORGE_COACH.getExercisePainAdaptation(appState, curLog.exerciseId) : null;
+            if (!curPainAd || !curPainAd.hasPain) return '';
+            return `
+              <div class="text-xs" style="padding:6px 9px; border-radius:10px; background:rgba(245,158,11,0.12); border:1px solid rgba(251,191,36,0.42); color:#fde68a; line-height:1.35;">
+                <strong>🩹 ${curPainAd.meta.short} :</strong> ${escapeHtml(curPainAd.primaryTip)}
+              </div>
+            `;
+          })()}
 
           ${activeWorkout.showTips ? `
             <div class="subpanel stack-sm" style="padding:8px;">
