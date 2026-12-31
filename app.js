@@ -2674,6 +2674,61 @@
     renderWorkoutStep();
   }
 
+  function findSameMuscleAlternatives(exId) {
+    const groups = [
+      ['bench_press', 'incline_db_press', 'dumbbell_fly'],
+      ['barbell_row', 'lat_pulldown', 'weighted_pullup'],
+      ['overhead_press', 'incline_db_press', 'dumbbell_fly'],
+      ['biceps_curl', 'lat_pulldown', 'weighted_pullup'],
+      ['triceps_pushdown', 'bench_press', 'overhead_press'],
+      ['squat', 'leg_press', 'lunges', 'leg_extension'],
+      ['romanian_deadlift', 'leg_curl', 'lunges', 'leg_press'],
+      ['calf_raise', 'leg_press']
+    ];
+    const match = groups.find(g => g.includes(exId)) || [];
+    return match
+      .filter(id => id !== exId && EXERCISES[id])
+      .map(id => EXERCISES[id]);
+  }
+
+  function swapWorkoutExercise(logIdx, newExId) {
+    if (!activeWorkout || !EXERCISES[newExId]) return;
+    const oldLog = activeWorkout.logs[logIdx];
+    if (!oldLog || oldLog.exerciseId === newExId) return;
+    const newEx = EXERCISES[newExId];
+    const pref = getExPref(newExId, oldLog.restSec);
+    const painAd = window.FORGE_COACH ? window.FORGE_COACH.getExercisePainAdaptation(appState, newExId) : null;
+    const effVarId = (painAd && painAd.saferVariantId && newEx.variants.some(v => v.id === painAd.saferVariantId))
+      ? painAd.saferVariantId
+      : pref.variantId;
+    const effVar = getVariantObj(newExId, effVarId);
+    const rawStart = pref.nextSuggestedStart ?? pref.startWeight;
+    const startW = (painAd && painAd.weightFactor < 1 && rawStart > 0)
+      ? Math.max(effVar.stepKg, roundToStep(rawStart * painAd.weightFactor, effVar.stepKg))
+      : rawStart;
+    const baseSets = oldLog.baseNumSets || oldLog.sets.length || 3;
+    const mode = (painAd && painAd.hasPain && pref.mode === 'drop_set') ? 'straight' : pref.mode;
+
+    activeWorkout.logs[logIdx] = {
+      exerciseId: newExId,
+      variantId: effVarId,
+      baseRepsLabel: oldLog.baseRepsLabel || '10–12',
+      baseNumSets: baseSets,
+      mode,
+      startWeight: startW,
+      restSec: oldLog.restSec,
+      sets: buildSmartSets(newExId, effVarId, startW, baseSets, oldLog.baseRepsLabel || '10–12', mode)
+    };
+    activeWorkout.showVarQuick = false;
+    activeWorkout.coachNotice = {
+      type: 'success',
+      text: `🔄 Remplacé par ${newEx.name} (${effVar.label}) — même muscle ciblé !`
+    };
+    soundSetDone();
+    persistActiveWorkout();
+    renderWorkoutStep();
+  }
+
   function renderWorkoutStep() {
     clearPlayers();
     if (!activeWorkout) return renderTodayView();
@@ -2929,21 +2984,60 @@
 
         <!-- 4. BOTTOM THUMB CONTROL DOCK (ZERO SCROLL) -->
         <section class="wk-thumb-dock ${curIsDrop ? 'is-drop-active' : ''}">
-          ${activeWorkout.showVarQuick ? `
-            <div class="stack-sm" style="gap:5px; padding-bottom:6px; border-bottom:1px solid var(--border);">
-              <div class="row-between text-xs">
-                <span class="muted" style="font-weight:700;">Changer de machine / variante</span>
-                <button id="btn-close-var-quick" type="button" class="text-xs muted">✕</button>
+          ${activeWorkout.showVarQuick ? (() => {
+            const sameMuscleAlts = findSameMuscleAlternatives(curLog.exerciseId);
+            const otherFreeExos = logs
+              .map((l, idx) => ({ l, idx }))
+              .filter(item => item.idx !== exoIndex && !item.l.sets.every(s => s.done));
+            return `
+              <div class="stack-sm" style="gap:7px; padding-bottom:8px; border-bottom:1px solid var(--border);">
+                <div class="row-between text-xs">
+                  <span style="font-weight:900; color:#7dd3fc;">🔄 Machine prise ? Change en 1 clic</span>
+                  <button id="btn-close-var-quick" type="button" class="text-xs muted" style="font-weight:800;">✕</button>
+                </div>
+
+                <div class="stack-sm" style="gap:4px;">
+                  <div class="text-xs muted" style="font-size:10.5px; font-weight:700;">1. Autre variante de ${ex.name} :</div>
+                  <div class="chip-row no-scrollbar">
+                    ${ex.variants.map(v => `
+                      <button type="button" data-var-switch="${v.id}" class="var-switch-btn chip ${v.id === curLog.variantId ? 'active' : ''}" style="font-size:11px;">
+                        ${v.label}
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+
+                ${sameMuscleAlts.length > 0 ? `
+                  <div class="stack-sm" style="gap:4px;">
+                    <div class="text-xs muted" style="font-size:10.5px; font-weight:700;">2. Remplacer par un autre exo (même muscle) :</div>
+                    <div class="chip-row no-scrollbar">
+                      ${sameMuscleAlts.map(alt => `
+                        <button type="button" data-swap-ex="${alt.id}" class="swap-muscle-ex-btn chip" style="font-size:11px; border-color:rgba(255,107,43,0.4); color:#ffab91;">
+                          🔄 ${alt.name}
+                        </button>
+                      `).join('')}
+                    </div>
+                  </div>
+                ` : ''}
+
+                ${otherFreeExos.length > 0 ? `
+                  <div class="stack-sm" style="gap:4px;">
+                    <div class="text-xs muted" style="font-size:10.5px; font-weight:700;">3. Faire un autre exo libre de ta séance d’abord :</div>
+                    <div class="chip-row no-scrollbar">
+                      ${otherFreeExos.map(({ l, idx }) => {
+                        const st = getExerciseStationInfo(l.exerciseId, getVariantObj(l.exerciseId, l.variantId));
+                        return `
+                          <button type="button" data-jump="${idx}" class="jump-exo-btn chip" style="font-size:11px; border-color:rgba(56,189,248,0.38); color:#7dd3fc;">
+                            ${st.icon} ${idx + 1}. ${EXERCISES[l.exerciseId].name}
+                          </button>
+                        `;
+                      }).join('')}
+                    </div>
+                  </div>
+                ` : ''}
               </div>
-              <div class="chip-row no-scrollbar">
-                ${ex.variants.map(v => `
-                  <button type="button" data-var-switch="${v.id}" class="var-switch-btn chip ${v.id === curLog.variantId ? 'active' : ''}" style="font-size:11px;">
-                    ${v.label}
-                  </button>
-                `).join('')}
-              </div>
-            </div>
-          ` : ''}
+            `;
+          })() : ''}
 
           ${!allSetsDoneInExo ? `
             <div class="row-between text-xs" style="gap:6px;">
@@ -2975,16 +3069,37 @@
               </div>
             </div>
 
-            <div class="grid-3" style="gap:5px;">
-              ${[
-                { id: 'easy', label: '😌 Facile (+kg)', cls: 'badge-success' },
-                { id: 'ok', label: '👌 Parfait', cls: 'badge-primary' },
-                { id: 'hard', label: '🥵 Très dur', cls: 'badge-warning' }
-              ].map(opt => `
-                <button type="button" data-rpe="${opt.id}" class="rpe-btn btn-ghost ${curSet.rpe === opt.id ? opt.cls : ''}" style="padding:6px 4px; font-size:11px; text-align:center;">
-                  ${opt.label}
-                </button>
-              `).join('')}
+            <div class="stack-sm" style="gap:4px;">
+              <div class="grid-3" style="gap:5px;">
+                ${[
+                  { id: 'easy', label: '😌 Facile (+kg)', cls: 'is-active-easy' },
+                  { id: 'ok', label: '👌 Parfait', cls: 'is-active-ok' },
+                  { id: 'hard', label: '🥵 Très dur', cls: 'is-active-hard' }
+                ].map(opt => `
+                  <button type="button" data-rpe="${opt.id}" class="rpe-btn btn-ghost ${curSet.rpe === opt.id ? opt.cls : ''}" style="padding:7px 4px; font-size:11px; text-align:center;">
+                    ${opt.label}
+                  </button>
+                `).join('')}
+              </div>
+              <div id="rpe-live-hint" class="text-xs tabular" style="font-size:10.5px; text-align:center; color:${
+                curSet.rpe === 'easy' ? '#4ade80' : curSet.rpe === 'hard' ? '#fbbf24' : 'var(--muted)'
+              };">
+                ${(() => {
+                  const hasNext = activeSetIdx < curLog.sets.length - 1;
+                  const nextS = hasNext ? curLog.sets[activeSetIdx + 1] : null;
+                  if (curSet.rpe === 'easy') {
+                    return hasNext && !nextS.isDrop
+                      ? `✓ Facile → S${activeSetIdx + 2} montera auto à ${+(nextS.weight + variant.stepKg).toFixed(1)} kg (+${variant.stepKg} kg)`
+                      : `✓ Facile → le Coach augmentera ta charge la prochaine fois (+${variant.stepKg} kg)`;
+                  }
+                  if (curSet.rpe === 'hard') {
+                    return hasNext
+                      ? `⚠️ Très dur → prochaine charge plafonnée à ${Math.min(nextS.weight, curSet.weight)} kg (exécution propre)`
+                      : `⚠️ Très dur → charge maintenue la prochaine séance pour consolider`;
+                  }
+                  return `👌 Parfait → suite maintenue comme prévu`;
+                })()}
+              </div>
             </div>
           ` : `
             <div class="text-xs text-success" style="font-weight:800; text-align:center;">✓ Toutes les séries de ${ex.name} sont validées !</div>
@@ -2994,7 +3109,7 @@
             <button id="btn-complete-set" type="button" class="btn btn-primary wk-cta-main" style="${nextIsDrop ? 'background:linear-gradient(135deg, #f59e0b 0%, #ef4444 100%);' : ''}">
               ${ctaText}
             </button>
-            <button id="btn-quick-var" type="button" class="wk-cta-side" title="Changer de machine / variante">🔄 Var</button>
+            <button id="btn-quick-var" type="button" class="wk-cta-side ${activeWorkout.showVarQuick ? 'badge-primary' : ''}" title="Machine prise ? Changer de variante, d’exo ou de poste">🔄 Changer</button>
             ${!allSetsDoneInExo ? `<button id="btn-add-quick-drop" type="button" class="wk-cta-side" style="border-color:rgba(251,191,36,0.45); color:#fde047;" title="Ajouter un palier Drop Set (−25 %, 0 s repos)">🔥 +Drop</button>` : ''}
           </div>
         </section>
@@ -3120,6 +3235,9 @@
     document.querySelectorAll('.var-switch-btn').forEach(btn => btn.addEventListener('click', () => {
       activeWorkout.showVarQuick = false;
       switchWorkoutVariant(curLog, btn.dataset.varSwitch);
+    }));
+    document.querySelectorAll('.swap-muscle-ex-btn').forEach(btn => btn.addEventListener('click', () => {
+      swapWorkoutExercise(exoIndex, btn.dataset.swapEx);
     }));
 
     const startWMinus = document.getElementById('btn-startw-minus');

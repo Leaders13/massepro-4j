@@ -2797,5 +2797,43 @@ body.in-session.has-mini-bar .mini-music-bar {
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.42);
 }
 
+/* Fix active state specificity on .btn-ghost & RPE buttons (v32) */
+.btn-ghost.badge-primary {
+  background: rgba(255, 59, 48, 0.18);
+  border-color: rgba(255, 107, 43, 0.65);
+  color: #ff8a65;
+}
+.btn-ghost.badge-success {
+  background: rgba(34, 197, 94, 0.18);
+  border-color: rgba(34, 197, 94, 0.65);
+  color: #4ade80;
+}
+.btn-ghost.badge-warning {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #fde047;
+}
+.rpe-btn {
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.rpe-btn.is-active-easy {
+  background: rgba(34, 197, 94, 0.22);
+  border-color: #22c55e;
+  color: #86efac;
+  box-shadow: 0 0 12px rgba(34, 197, 94, 0.24);
+}
+.rpe-btn.is-active-ok {
+  background: rgba(255, 59, 48, 0.22);
+  border-color: var(--ember);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(255, 59, 48, 0.26);
+}
+.rpe-btn.is-active-hard {
+  background: rgba(245, 158, 11, 0.24);
+  border-color: #f59e0b;
+  color: #fef08a;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.24);
+}
+
 
 
