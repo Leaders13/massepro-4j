@@ -2116,6 +2116,15 @@
         startStandaloneCardio(cid);
       });
     }
+    const restQuickCardioBtn = document.getElementById('btn-quicklog-rest-cardio');
+    if (restQuickCardioBtn) {
+      restQuickCardioBtn.addEventListener('click', () => {
+        const cid = CARDIO_FINISHERS[finisherSelection.cardioId] ? finisherSelection.cardioId : 'treadmill_incline';
+        activeWorkout = null;
+        const res = buildQuickCardioResult(cid, finisherSelection.durationMin || 15, finisherSelection.incline, finisherSelection.speedKmh, true);
+        finishAllAndShowSummary(res);
+      });
+    }
 
     const restAbsBtn = document.getElementById('btn-start-rest-abs');
     if (restAbsBtn) restAbsBtn.addEventListener('click', () => startAbsCircuit(true));
@@ -2473,9 +2482,14 @@
             <button type="button" data-rdur="${m}" class="rest-cardio-dur chip ${selDur === m ? 'active' : ''}" style="padding:5px 10px; font-size:11.5px;">${m} min</button>
           `).join('')}
         </div>
-        <button id="btn-start-rest-cardio" type="button" class="btn btn-primary">
-          Lancer ${selCf.shortName} (${selDur} min · +${selEstKcal} kcal)
-        </button>
+        <div class="stack-sm">
+          <button id="btn-start-rest-cardio" type="button" class="btn btn-primary">
+            Lancer ${selCf.shortName} (${selDur} min · +${selEstKcal} kcal)
+          </button>
+          <button id="btn-quicklog-rest-cardio" type="button" class="btn btn-secondary" style="border-color:rgba(34,197,94,0.45); color:#86efac; padding:10px; font-size:12.5px;">
+            ⚡ Déjà fait (${selDur} min) — enregistrer direct
+          </button>
+        </div>
       </section>
 
       <section class="card stack-md" style="border-color:rgba(34,197,94,0.35);">
@@ -3876,6 +3890,11 @@
               <span>${isAbs ? '💪' : '🔥'}</span>
               <span>${isAbs ? `OUI, lancer Abdos Express ! (5 min · +${estBonusKcal} kcal)` : `OUI, let’s go ! (${finisherSelection.durationMin} min · +${estBonusKcal} kcal)`}</span>
             </button>
+            ${!isAbs ? `
+              <button id="btn-finisher-quicklog" type="button" class="btn btn-secondary" style="border-color:rgba(34,197,94,0.45); color:#86efac;">
+                ⚡ Déjà fait (${finisherSelection.durationMin} min · +${estBonusKcal} kcal)
+              </button>
+            ` : ''}
             <button id="btn-finisher-cooldown" type="button" class="btn btn-secondary" style="border-color:rgba(56,189,248,0.45); color:#bae6fd;">
               🧘 Retour au calme anti-courbatures (3 min)
             </button>
@@ -3926,6 +3945,19 @@
       if (isAbs) startAbsCircuit(false);
       else startCardioSession(false);
     });
+    const quickLogBtn = document.getElementById('btn-finisher-quicklog');
+    if (quickLogBtn && !isAbs) {
+      quickLogBtn.addEventListener('click', () => {
+        const res = buildQuickCardioResult(
+          finisherSelection.cardioId,
+          finisherSelection.durationMin,
+          finisherSelection.incline,
+          finisherSelection.speedKmh,
+          false
+        );
+        finishAllAndShowSummary(res);
+      });
+    }
     const cooldownBtn = document.getElementById('btn-finisher-cooldown');
     if (cooldownBtn) {
       cooldownBtn.addEventListener('click', () => {
@@ -5137,6 +5169,7 @@
       volumeKg,
       strengthKcal,
       cardioKcal,
+      cardioDurationSec: cardioResult ? (cardioResult.durationSec || 0) : 0,
       totalKcal,
       cardioLabel: cardioResult ? cardioResult.label : null,
       exercisesSummary,
@@ -5527,6 +5560,7 @@
                     ${h.volumeKg ? `<div class="text-xs muted tabular">${h.volumeKg.toLocaleString('fr-FR')} kg</div>` : ''}
                   </div>
                   <div style="display:flex; gap:4px; flex-shrink:0;">
+                    <button type="button" data-edit-cardio-hist="${h.id}" class="btn-ghost" style="padding:6px 7px;" title="Modifier ou ajouter un cardio">✏️</button>
                     <button type="button" data-story-id="${h.id}" class="btn-ghost" style="padding:6px 7px;" title="Partager en Story Insta">📸</button>
                     <button type="button" data-del-hist="${h.id}" class="btn-ghost muted" style="padding:6px 7px;" title="Supprimer cette séance">🗑️</button>
                   </div>
@@ -5572,6 +5606,11 @@
     document.getElementById('sim-w-plus').addEventListener('click', () => {
       saveVariantData(simExId, simPref.variantId, { startWeight: +(simPref.startWeight + simVar.stepKg).toFixed(1), nextSuggestedStart: null });
       renderStatsView();
+    });
+    document.querySelectorAll('[data-edit-cardio-hist]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        openEditHistoryCardioModal(btn.dataset.editCardioHist);
+      });
     });
     document.querySelectorAll('[data-story-id]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -5624,6 +5663,181 @@
     }
     const resetBtn = document.getElementById('btn-reset-week');
     if (resetBtn) resetBtn.addEventListener('click', () => { appState.completedThisWeek = {}; saveState(); renderStatsView(); });
+  }
+
+  function buildQuickCardioResult(cardioId, durationMin, incline = 15, speedKmh = 4.0, standalone = false) {
+    const cf = CARDIO_FINISHERS[cardioId] || CARDIO_FINISHERS.treadmill_incline;
+    const mins = Math.max(1, Math.min(180, Math.round(Number(durationMin) || 15)));
+    const durSec = mins * 60;
+    const kcalPerMin = calcCardioKcalPerMin(cf.id, incline, speedKmh);
+    const kcal = Math.round(kcalPerMin * mins);
+    const climbM = cf.id === 'treadmill_incline'
+      ? Math.round(durSec * ((speedKmh * 1000) / 3600) * (incline / 100))
+      : 0;
+    const label = cf.id === 'treadmill_incline'
+      ? `Tapis ${incline}% · ${speedKmh.toFixed(1)} km/h (+${climbM} m D+ · ${mins} min)`
+      : `${cf.name} (${mins} min)`;
+    return { label, durationSec: durSec, kcal, standalone };
+  }
+
+  function openEditHistoryCardioModal(historyId) {
+    const entry = appState.history.find(h => h.id === historyId);
+    if (!entry) return;
+
+    const lbl = String(entry.cardioLabel || '').toLowerCase();
+    let selCardioId = lbl.includes('elliptique')
+      ? 'elliptical'
+      : lbl.includes('rameur')
+        ? 'rowing_machine'
+        : 'treadmill_incline';
+
+    const parsedMinMatch = lbl.match(/(\d+)\s*min/);
+    const prevCardioSec = typeof entry.cardioDurationSec === 'number'
+      ? entry.cardioDurationSec
+      : (parsedMinMatch ? Number(parsedMinMatch[1]) * 60 : ((!entry.setsDone && !entry.strengthKcal) ? (entry.durationSec || 0) : 0));
+    const baseStrengthSec = Math.max(0, (entry.durationSec || 0) - prevCardioSec);
+    const baseStrengthKcal = Number(entry.strengthKcal) || 0;
+
+    let selDurMin = parsedMinMatch && Number(parsedMinMatch[1]) >= 5 ? Number(parsedMinMatch[1]) : 30;
+    let selIncline = 15;
+    let selSpeed = 4.0;
+    const incMatch = lbl.match(/tapis\s*(\d+)\s*%/);
+    if (incMatch) selIncline = Math.max(1, Math.min(20, Number(incMatch[1])));
+    const spdMatch = lbl.match(/(\d+(?:\.\d+)?)\s*km\/h/);
+    if (spdMatch) selSpeed = Math.max(2.0, Math.min(9.0, Number(spdMatch[1])));
+
+    modalExoNameEl.textContent = '✏️ Modifier le cardio';
+    modalExoMachineEl.textContent = `${entry.title} · ${entry.date}`;
+
+    const applyUpdate = (openStoryAfter = false) => {
+      if (selCardioId === 'none') {
+        entry.cardioLabel = null;
+        entry.cardioKcal = 0;
+        entry.cardioDurationSec = 0;
+        entry.durationSec = Math.max(60, baseStrengthSec);
+        entry.totalKcal = baseStrengthKcal;
+      } else {
+        const res = buildQuickCardioResult(selCardioId, selDurMin, selIncline, selSpeed, !entry.planId);
+        entry.cardioLabel = res.label;
+        entry.cardioKcal = res.kcal;
+        entry.cardioDurationSec = res.durationSec;
+        entry.durationSec = baseStrengthSec + res.durationSec;
+        entry.totalKcal = baseStrengthKcal + res.kcal;
+        if (!entry.setsDone && !entry.planId) entry.title = res.label;
+      }
+      saveState();
+      soundSetDone();
+      closeDemoModal();
+      if (currentTab === 'stats') renderStatsView();
+      if (openStoryAfter) openStoryShareModal(entry);
+    };
+
+    const renderEditBody = () => {
+      const isNone = selCardioId === 'none';
+      const preview = isNone ? { kcal: 0, durationSec: 0, label: 'Aucun cardio' } : buildQuickCardioResult(selCardioId, selDurMin, selIncline, selSpeed, !entry.planId);
+      const newTotalKcal = baseStrengthKcal + preview.kcal;
+      const newTotalMin = Math.max(1, Math.round((baseStrengthSec + preview.durationSec) / 60));
+
+      modalExoBodyEl.innerHTML = `
+        <div class="stack-md">
+          <div class="stack-sm">
+            <div class="text-xs muted" style="font-weight:800;">1. Machine cardio</div>
+            <div class="chip-row no-scrollbar">
+              ${Object.values(CARDIO_FINISHERS).map(c => `
+                <button type="button" data-ecid="${c.id}" class="edit-cardio-cid chip ${selCardioId === c.id ? 'active' : ''}">${c.shortName}</button>
+              `).join('')}
+              ${entry.setsDone ? `<button type="button" data-ecid="none" class="edit-cardio-cid chip ${isNone ? 'active' : ''}">Aucun</button>` : ''}
+            </div>
+          </div>
+
+          ${!isNone ? `
+            <div class="stack-sm">
+              <div class="text-xs muted" style="font-weight:800;">2. Durée réelle effectuée</div>
+              <div class="chip-row no-scrollbar">
+                ${[15, 20, 25, 30, 45, 60].map(m => `
+                  <button type="button" data-edur="${m}" class="edit-cardio-dur chip ${selDurMin === m ? 'active' : ''}" style="padding:5px 10px; font-size:11.5px;">${m} min</button>
+                `).join('')}
+              </div>
+              <div class="subpanel row-between" style="padding:8px 10px;">
+                <span class="text-xs muted" style="font-weight:700;">Ajuster à la minute</span>
+                <div class="stepper">
+                  <button id="ec-dur-m" type="button" class="stepper-btn">−</button>
+                  <span class="stepper-val tabular">${selDurMin} min</span>
+                  <button id="ec-dur-p" type="button" class="stepper-btn">+</button>
+                </div>
+              </div>
+            </div>
+
+            ${selCardioId === 'treadmill_incline' ? `
+              <div class="grid-2" style="gap:8px;">
+                <div class="subpanel" style="padding:8px;">
+                  <div class="text-xs muted">Pente (%)</div>
+                  <div class="row-between" style="margin-top:6px;">
+                    <button id="ec-inc-m" type="button" class="stepper-btn" style="width:28px;height:28px;">−</button>
+                    <span class="tabular" style="font-weight:900;">${selIncline}%</span>
+                    <button id="ec-inc-p" type="button" class="stepper-btn" style="width:28px;height:28px;">+</button>
+                  </div>
+                </div>
+                <div class="subpanel" style="padding:8px;">
+                  <div class="text-xs muted">Vitesse (km/h)</div>
+                  <div class="row-between" style="margin-top:6px;">
+                    <button id="ec-spd-m" type="button" class="stepper-btn" style="width:28px;height:28px;">−</button>
+                    <span class="tabular" style="font-weight:900;">${selSpeed.toFixed(1)}</span>
+                    <button id="ec-spd-p" type="button" class="stepper-btn" style="width:28px;height:28px;">+</button>
+                  </div>
+                </div>
+              </div>
+            ` : ''}
+          ` : ''}
+
+          <div class="subpanel stack-sm" style="border-color:rgba(255,107,43,0.45); background:rgba(255,107,43,0.08);">
+            <div class="eyebrow" style="color:#ffb894;">Aperçu recalculé (${appState.profile.weightKg} kg)</div>
+            <div class="row-between text-xs">
+              <span class="muted">Musculation</span>
+              <strong class="tabular">${baseStrengthKcal} kcal</strong>
+            </div>
+            <div class="row-between text-xs">
+              <span class="muted">${isNone ? 'Cardio' : escapeHtml(CARDIO_FINISHERS[selCardioId].name)}</span>
+              <strong class="tabular text-success">+${preview.kcal} kcal (${isNone ? '0' : selDurMin} min)</strong>
+            </div>
+            <div class="row-between" style="padding-top:6px; border-top:1px solid var(--border);">
+              <span class="text-xs" style="font-weight:800;">Total séance</span>
+              <strong class="tabular text-primary" style="font-size:15px;">${newTotalKcal} kcal · ${newTotalMin} min</strong>
+            </div>
+          </div>
+
+          <div class="stack-sm">
+            <button id="btn-ec-save-story" type="button" class="btn btn-primary">
+              ✓ Enregistrer & ouvrir ma Story HD 📸
+            </button>
+            <button id="btn-ec-save-only" type="button" class="btn btn-secondary">
+              ✓ Enregistrer dans l’historique
+            </button>
+          </div>
+        </div>
+      `;
+
+      modalExoBodyEl.querySelectorAll('.edit-cardio-cid').forEach(b => b.addEventListener('click', () => { selCardioId = b.dataset.ecid; renderEditBody(); }));
+      modalExoBodyEl.querySelectorAll('.edit-cardio-dur').forEach(b => b.addEventListener('click', () => { selDurMin = Number(b.dataset.edur); renderEditBody(); }));
+      const dm = document.getElementById('ec-dur-m');
+      const dp = document.getElementById('ec-dur-p');
+      if (dm) dm.addEventListener('click', () => { selDurMin = Math.max(1, selDurMin - 1); renderEditBody(); });
+      if (dp) dp.addEventListener('click', () => { selDurMin = Math.min(120, selDurMin + 1); renderEditBody(); });
+      const im = document.getElementById('ec-inc-m');
+      const ip = document.getElementById('ec-inc-p');
+      const sm = document.getElementById('ec-spd-m');
+      const sp = document.getElementById('ec-spd-p');
+      if (im) im.addEventListener('click', () => { selIncline = Math.max(1, selIncline - 1); renderEditBody(); });
+      if (ip) ip.addEventListener('click', () => { selIncline = Math.min(20, selIncline + 1); renderEditBody(); });
+      if (sm) sm.addEventListener('click', () => { selSpeed = Math.max(2.0, +(selSpeed - 0.5).toFixed(1)); renderEditBody(); });
+      if (sp) sp.addEventListener('click', () => { selSpeed = Math.min(9.0, +(selSpeed + 0.5).toFixed(1)); renderEditBody(); });
+
+      document.getElementById('btn-ec-save-story').addEventListener('click', () => applyUpdate(true));
+      document.getElementById('btn-ec-save-only').addEventListener('click', () => applyUpdate(false));
+    };
+
+    renderEditBody();
+    demoModalEl.classList.remove('hidden');
   }
 
   /* ============================================================
