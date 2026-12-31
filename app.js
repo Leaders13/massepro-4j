@@ -57,6 +57,8 @@
     if (!st.dailyLog) st.dailyLog = {};
     if (!Array.isArray(st.activeDates)) st.activeDates = [];
     if (!st.activeSessionDraft) st.activeSessionDraft = null;
+    if (!st.activeCardioDraft) st.activeCardioDraft = null;
+    if (!st.activeAbsDraft) st.activeAbsDraft = null;
     if (typeof st.reminderHour !== 'string') st.reminderHour = '18:00';
     if (window.FORGE_NUTRITION) window.FORGE_NUTRITION.ensureNutritionState(st);
     if (window.FORGE_ROUTINE) window.FORGE_ROUTINE.ensureRoutineState(st);
@@ -95,6 +97,65 @@
   function clearActiveWorkoutDraft() {
     appState.activeSessionDraft = null;
     saveState();
+  }
+
+  function persistActiveCardio() {
+    if (!activeCardio) return;
+    appState.activeCardioDraft = {
+      cardioId: activeCardio.cardio.id,
+      standalone: Boolean(activeCardio.standalone),
+      incline: activeCardio.incline,
+      speedKmh: activeCardio.speedKmh,
+      totalSec: activeCardio.totalSec,
+      remainingSec: activeCardio.remainingSec,
+      elapsedSec: activeCardio.elapsedSec,
+      kcalPerMin: activeCardio.kcalPerMin,
+      burnedKcal: activeCardio.burnedKcal,
+      climbedMeters: activeCardio.climbedMeters,
+      hideTime: Boolean(activeCardio.hideTime),
+      summitId: activeCardio.summitId,
+      reachedMilestones: Array.from(activeCardio.reachedMilestones || []),
+      paused: Boolean(activeCardio.paused),
+      halfAnnounced: Boolean(activeCardio.halfAnnounced),
+      lastMinAnnounced: Boolean(activeCardio.lastMinAnnounced),
+      savedAt: Date.now()
+    };
+    saveState();
+  }
+
+  function clearActiveCardioDraft() {
+    appState.activeCardioDraft = null;
+    saveState();
+  }
+
+  function persistActiveAbs() {
+    if (!activeAbs) return;
+    appState.activeAbsDraft = {
+      standalone: Boolean(activeAbs.standalone),
+      stepIdx: activeAbs.stepIdx,
+      phase: activeAbs.phase,
+      phaseTotalSec: activeAbs.phaseTotalSec,
+      remainingSec: activeAbs.remainingSec,
+      elapsedSec: activeAbs.elapsedSec,
+      paused: Boolean(activeAbs.paused),
+      tenSecCueDone: Boolean(activeAbs.tenSecCueDone),
+      savedAt: Date.now()
+    };
+    saveState();
+  }
+
+  function clearActiveAbsDraft() {
+    appState.activeAbsDraft = null;
+    saveState();
+  }
+
+  function hasAnyActiveSession() {
+    return Boolean(
+      activeWorkout ||
+      activeCardio ||
+      activeAbs ||
+      (window.FORGE_RECOVERY && typeof window.FORGE_RECOVERY.isPlaying === 'function' && window.FORGE_RECOVERY.isPlaying())
+    );
   }
 
   function deleteHistoryEntry(historyId) {
@@ -186,6 +247,8 @@
     appState.activeDates = [];
     appState.dailyLog = {};
     appState.activeSessionDraft = null;
+    appState.activeCardioDraft = null;
+    appState.activeAbsDraft = null;
     Object.keys(appState.variantData).forEach(k => {
       const v = appState.variantData[k];
       if (v) {
@@ -1504,9 +1567,60 @@
       : null;
     const draftPlan = draft ? (PROGRAMS[draft.programId]?.days || weekPlan).find(d => d.id === draft.planId) : null;
 
+    const cardioDraft = appState.activeCardioDraft
+      && (Date.now() - appState.activeCardioDraft.savedAt < 6 * 3600 * 1000)
+      && CARDIO_FINISHERS[appState.activeCardioDraft.cardioId]
+      ? appState.activeCardioDraft
+      : null;
+    const cardioDraftCf = cardioDraft ? CARDIO_FINISHERS[cardioDraft.cardioId] : null;
+    const cardioDraftRemSec = cardioDraft
+      ? Math.max(0, Math.round((cardioDraft.remainingSec || 0) - (cardioDraft.paused ? 0 : Math.max(0, (Date.now() - cardioDraft.savedAt) / 1000))))
+      : 0;
+
+    const absDraft = appState.activeAbsDraft && (Date.now() - appState.activeAbsDraft.savedAt < 6 * 3600 * 1000)
+      ? appState.activeAbsDraft
+      : null;
+    const absTotalBlocks = ABS_CIRCUIT.exercises.length * ABS_CIRCUIT.rounds;
+
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
-        ${draft && draftPlan ? `
+        ${cardioDraft && cardioDraftCf ? `
+          <section class="card card-compact stack-sm" style="border-color:rgba(255,107,43,0.65); background:rgba(255,107,43,0.12);">
+            <div class="row-between" style="gap:8px;">
+              <div class="min-w-0">
+                <div class="text-xs" style="font-weight:800; color:#ffb894;">
+                  ${cardioDraftRemSec <= 0 ? '🏆 Cardio terminé (prêt à valider !)' : '🏃 Cardio en cours sauvegardé'}
+                </div>
+                <div class="text-xs muted truncate">
+                  ${cardioDraftCf.name} · ${cardioDraftRemSec > 0 ? `Reste ${formatClock(cardioDraftRemSec)}` : 'Chrono terminé'} · ~${Math.round(cardioDraft.burnedKcal || 0)} kcal
+                </div>
+              </div>
+              <button id="btn-discard-cardio-draft" type="button" class="btn-ghost muted" style="padding:4px 8px; flex-shrink:0;" title="Ignorer ce brouillon">✕</button>
+            </div>
+            <button id="btn-resume-cardio-draft" type="button" class="btn btn-primary" style="padding:10px; font-size:13px;">
+              ${cardioDraftRemSec <= 0 ? '✓ Valider & enregistrer mon cardio' : '▶ Reprendre mon cardio où j’étais'}
+            </button>
+          </section>
+        ` : ''}
+
+        ${absDraft ? `
+          <section class="card card-compact stack-sm" style="border-color:rgba(34,197,94,0.55); background:rgba(34,197,94,0.1);">
+            <div class="row-between" style="gap:8px;">
+              <div class="min-w-0">
+                <div class="text-xs text-success" style="font-weight:800;">💪 Abdos Express sauvegardé</div>
+                <div class="text-xs muted truncate">
+                  Bloc ${Math.min(absTotalBlocks, (absDraft.stepIdx || 0) + 1)}/${absTotalBlocks} · ${absDraft.phase === 'work' ? 'Effort' : 'Récup'} (${Math.max(0, Math.round(absDraft.remainingSec || 0))} s)
+                </div>
+              </div>
+              <button id="btn-discard-abs-draft" type="button" class="btn-ghost muted" style="padding:4px 8px; flex-shrink:0;" title="Ignorer ce brouillon">✕</button>
+            </div>
+            <button id="btn-resume-abs-draft" type="button" class="btn btn-success" style="padding:10px; font-size:13px;">
+              ▶ Reprendre Abdos Express
+            </button>
+          </section>
+        ` : ''}
+
+        ${draft && draftPlan && !(cardioDraft && !cardioDraft.standalone) && !(absDraft && !absDraft.standalone) ? `
           <section class="card card-compact stack-sm" style="border-color:rgba(245,158,11,0.55); background:rgba(245,158,11,0.1);">
             <div class="row-between">
               <div class="min-w-0">
@@ -1803,6 +1917,16 @@
     const tileStat = document.getElementById('btn-tile-stats');
     if (tileStat) tileStat.addEventListener('click', renderStatsView);
 
+    const resumeCardioBtn = document.getElementById('btn-resume-cardio-draft');
+    if (resumeCardioBtn) resumeCardioBtn.addEventListener('click', resumeCardioDraft);
+    const discardCardioBtn = document.getElementById('btn-discard-cardio-draft');
+    if (discardCardioBtn) discardCardioBtn.addEventListener('click', () => { clearActiveCardioDraft(); renderTodayView(); });
+
+    const resumeAbsBtn = document.getElementById('btn-resume-abs-draft');
+    if (resumeAbsBtn) resumeAbsBtn.addEventListener('click', resumeAbsDraft);
+    const discardAbsBtn = document.getElementById('btn-discard-abs-draft');
+    if (discardAbsBtn) discardAbsBtn.addEventListener('click', () => { clearActiveAbsDraft(); renderTodayView(); });
+
     const resumeBtn = document.getElementById('btn-resume-draft');
     if (resumeBtn) resumeBtn.addEventListener('click', resumeWorkoutDraft);
     const discardBtn = document.getElementById('btn-discard-draft');
@@ -1967,8 +2091,31 @@
       });
     }
 
+    document.querySelectorAll('.rest-cardio-pick').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (CARDIO_FINISHERS[btn.dataset.rcid]) {
+          finisherSelection.cardioId = btn.dataset.rcid;
+          renderTodayView();
+        }
+      });
+    });
+    document.querySelectorAll('.rest-cardio-dur').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const d = Number(btn.dataset.rdur);
+        if (d >= 5 && d <= 60) {
+          finisherSelection.durationMin = d;
+          renderTodayView();
+        }
+      });
+    });
+
     const restCardioBtn = document.getElementById('btn-start-rest-cardio');
-    if (restCardioBtn) restCardioBtn.addEventListener('click', () => startStandaloneCardio('treadmill_incline'));
+    if (restCardioBtn) {
+      restCardioBtn.addEventListener('click', () => {
+        const cid = CARDIO_FINISHERS[finisherSelection.cardioId] ? finisherSelection.cardioId : 'treadmill_incline';
+        startStandaloneCardio(cid);
+      });
+    }
 
     const restAbsBtn = document.getElementById('btn-start-rest-abs');
     if (restAbsBtn) restAbsBtn.addEventListener('click', () => startAbsCircuit(true));
@@ -2271,7 +2418,10 @@
   }
 
   function renderRestDayBody(dayObj, isRealToday, estTreadmillKcal, estAbsKcal) {
-    const tm = CARDIO_FINISHERS.treadmill_incline;
+    const selCid = CARDIO_FINISHERS[finisherSelection.cardioId] ? finisherSelection.cardioId : 'treadmill_incline';
+    const selCf = CARDIO_FINISHERS[selCid];
+    const selDur = finisherSelection.durationMin || 15;
+    const selEstKcal = Math.round(calcCardioKcalPerMin(selCf.id, finisherSelection.incline, finisherSelection.speedKmh) * selDur);
     const absFirst = ABS_CIRCUIT.exercises[0];
     return `
       <section class="forge-hero-card is-rest">
@@ -2302,17 +2452,29 @@
             <span class="eyebrow text-primary">Option Perte de Poids 🔥</span>
             <h3 class="h3" style="margin-top:4px;">Un peu d’énergie aujourd’hui ?</h3>
           </div>
-          <span class="badge badge-primary tabular">+${estTreadmillKcal} kcal</span>
+          <span class="badge badge-primary tabular">+${selEstKcal} kcal</span>
+        </div>
+        <div class="chip-row no-scrollbar">
+          ${Object.values(CARDIO_FINISHERS).map(c => `
+            <button type="button" data-rcid="${c.id}" class="rest-cardio-pick chip ${c.id === selCid ? 'active' : ''}">${c.shortName}</button>
+          `).join('')}
         </div>
         <div style="display:flex; gap:12px; align-items:center;">
-          <img src="${tm.img}" alt="Tapis incliné 15%" class="exo-thumb" style="width:92px; height:58px;" />
+          <img src="${selCf.img}" alt="${escapeHtml(selCf.name)}" class="exo-thumb" style="width:92px; height:58px;" />
           <div class="min-w-0">
-            <div class="text-sm" style="font-weight:800;">Tapis incliné 15 % · 4,0 km/h</div>
-            <div class="text-xs muted">15 minutes de marche inclinée brûle-graisse (sans fatiguer tes muscles).</div>
+            <div class="text-sm" style="font-weight:800;">
+              ${selCf.id === 'treadmill_incline' ? `Tapis incliné ${finisherSelection.incline} % · ${finisherSelection.speedKmh.toFixed(1)} km/h` : selCf.name}
+            </div>
+            <div class="text-xs muted">${selDur} min de cardio brûle-graisse (sauvegardé en continu, 0 perte).</div>
           </div>
         </div>
+        <div class="chip-row no-scrollbar">
+          ${[15, 20, 25, 30, 45].map(m => `
+            <button type="button" data-rdur="${m}" class="rest-cardio-dur chip ${selDur === m ? 'active' : ''}" style="padding:5px 10px; font-size:11.5px;">${m} min</button>
+          `).join('')}
+        </div>
         <button id="btn-start-rest-cardio" type="button" class="btn btn-primary">
-          Lancer le cardio Tapis 15 % (15 min)
+          Lancer ${selCf.shortName} (${selDur} min · +${selEstKcal} kcal)
         </button>
       </section>
 
@@ -3683,6 +3845,11 @@
                 </div>
               </div>
             </div>
+            <div class="chip-row no-scrollbar">
+              ${[15, 20, 25, 30, 45].map(m => `
+                <button type="button" data-dur="${m}" class="fin-dur-preset chip ${finisherSelection.durationMin === m ? 'active' : ''}" style="padding:5px 10px; font-size:11.5px;">${m} min</button>
+              `).join('')}
+            </div>
             <div class="subpanel stack-sm">
               ${cf.tips.map(t => `<div class="text-xs muted" style="display:flex; gap:6px;"><span class="text-primary">•</span><span>${t}</span></div>`).join('')}
             </div>
@@ -3694,6 +3861,11 @@
                 <span class="stepper-val tabular">${finisherSelection.durationMin} min</span>
                 <button id="fin-dur-p" type="button" class="stepper-btn">+</button>
               </div>
+            </div>
+            <div class="chip-row no-scrollbar">
+              ${[15, 20, 25, 30, 45].map(m => `
+                <button type="button" data-dur="${m}" class="fin-dur-preset chip ${finisherSelection.durationMin === m ? 'active' : ''}" style="padding:5px 10px; font-size:11.5px;">${m} min</button>
+              `).join('')}
             </div>
             <div class="subpanel stack-sm">
               ${cf.tips.map(t => `<div class="text-xs muted" style="display:flex; gap:6px;"><span class="text-primary">•</span><span>${t}</span></div>`).join('')}
@@ -3734,6 +3906,10 @@
     });
 
     document.querySelectorAll('.finisher-pick').forEach(btn => btn.addEventListener('click', () => { finisherSelection.cardioId = btn.dataset.cid; renderFinisherGate(); }));
+    document.querySelectorAll('.fin-dur-preset').forEach(btn => btn.addEventListener('click', () => {
+      const m = Number(btn.dataset.dur);
+      if (m >= 5 && m <= 60) { finisherSelection.durationMin = m; renderFinisherGate(); }
+    }));
     const incM = document.getElementById('fin-inc-m');
     if (incM) {
       incM.addEventListener('click', () => { finisherSelection.incline = Math.max(0, finisherSelection.incline - 1); renderFinisherGate(); });
@@ -3929,6 +4105,63 @@
     });
   }
 
+  function restoreWorkoutSilentlyFromDraft() {
+    if (activeWorkout) return true;
+    const draft = appState.activeSessionDraft;
+    if (!draft) return false;
+    const plan = (PROGRAMS[draft.programId]?.days || getActiveWeekPlan()).find(d => d.id === draft.planId);
+    if (!plan || !Array.isArray(draft.logs) || !draft.logs.length) return false;
+    activeWorkout = {
+      plan,
+      startedAt: draft.startedAt || Date.now(),
+      exoIndex: Math.min(draft.exoIndex || 0, draft.logs.length - 1),
+      showTips: false,
+      showConfig: false,
+      showAddExo: false,
+      coachNotice: null,
+      logs: draft.logs
+    };
+    return true;
+  }
+
+  function startCardioTickLoop() {
+    if (!activeCardio) return;
+    if (activeCardio.intervalId) clearInterval(activeCardio.intervalId);
+    activeCardio._persistTick = 0;
+    activeCardio.intervalId = setInterval(() => {
+      if (!activeCardio || activeCardio.paused) return;
+      syncCardioClock(activeCardio);
+      checkCardioSummitMilestones(activeCardio);
+
+      activeCardio._persistTick = (activeCardio._persistTick || 0) + 1;
+      if (activeCardio._persistTick % 5 === 0) persistActiveCardio();
+
+      if (!activeCardio.halfAnnounced && activeCardio.elapsedSec >= Math.floor(activeCardio.totalSec / 2)) {
+        activeCardio.halfAnnounced = true;
+        persistActiveCardio();
+        playCoachClip('coach_cardio_half', "Mi-parcours ! Tu tiens super bien, ne lâche rien !");
+      }
+      if (!activeCardio.lastMinAnnounced && activeCardio.remainingSec <= 60 && activeCardio.remainingSec > 0) {
+        activeCardio.lastMinAnnounced = true;
+        persistActiveCardio();
+        playCoachClip('coach_cardio_lastmin', "Dernière minute ! Donne tout jusqu'au bout !");
+      }
+      const remRounded = Math.ceil(activeCardio.remainingSec);
+      if (remRounded > 0 && remRounded <= 3) soundCountdownTick();
+      updateCardioLiveDom();
+      if (activeCardio.remainingSec <= 0) {
+        if (activeCardio.notifEnabled && window.FORGE_EXTRAS && window.FORGE_EXTRAS.sendNativeNotification) {
+          window.FORGE_EXTRAS.sendNativeNotification(
+            'FORGE — Cardio terminé 🏆',
+            `Bravo ! +${Math.round(activeCardio.climbedMeters)} m grimpés · ~${Math.round(activeCardio.burnedKcal)} kcal brûlées.`,
+            { tag: 'forge-cardio-done' }
+          );
+        }
+        completeCardioSession();
+      }
+    }, 1000);
+  }
+
   function startCardioSession(standalone = false) {
     clearPlayers();
     if (activeCardio?.intervalId) clearInterval(activeCardio.intervalId);
@@ -3957,10 +4190,13 @@
       paused: false, halfAnnounced: false, lastMinAnnounced: false, intervalId: null
     };
 
+    persistActiveCardio();
     currentView = 'cardio_active';
     setNavState('today', false);
     headerTitleEl.textContent = cf.name;
-    headerSubtitleEl.textContent = cf.id === 'treadmill_incline' ? `Inclinaison ${activeCardio.incline}% · ${activeCardio.speedKmh.toFixed(1)} km/h` : 'Cardio brûle-graisse guidé';
+    headerSubtitleEl.textContent = cf.id === 'treadmill_incline'
+      ? `Inclinaison ${activeCardio.incline}% · ${activeCardio.speedKmh.toFixed(1)} km/h`
+      : `Cardio brûle-graisse · ${Math.round(totalSec / 60)} min`;
 
     preloadCoachClips(['coach_cardio_half', 'coach_cardio_lastmin', 'coach_done_bonus']);
     playCoachClip(
@@ -3969,34 +4205,86 @@
     );
 
     renderCardioActiveView();
+    startCardioTickLoop();
+  }
 
-    activeCardio.intervalId = setInterval(() => {
-      if (!activeCardio || activeCardio.paused) return;
+  function resumeCardioDraft() {
+    const d = appState.activeCardioDraft;
+    if (!d || !CARDIO_FINISHERS[d.cardioId]) {
+      clearActiveCardioDraft();
+      renderTodayView();
+      return;
+    }
+    clearPlayers();
+    if (activeCardio?.intervalId) clearInterval(activeCardio.intervalId);
+    if (activeCardio?.burstTimeoutId) clearTimeout(activeCardio.burstTimeoutId);
+    if (activeAbs?.intervalId) { clearInterval(activeAbs.intervalId); activeAbs = null; }
+
+    ensureAudio();
+    requestWakeLock();
+    if (!d.standalone) restoreWorkoutSilentlyFromDraft();
+
+    const cf = CARDIO_FINISHERS[d.cardioId];
+    const totalSec = Math.max(60, Number(d.totalSec) || 900);
+    const incline = Number(d.incline) || 15;
+    const speedKmh = Number(d.speedKmh) || 4.0;
+    const kcalPerMin = Number(d.kcalPerMin) || calcCardioKcalPerMin(cf.id, incline, speedKmh);
+
+    finisherSelection.cardioId = cf.id;
+    finisherSelection.incline = incline;
+    finisherSelection.speedKmh = speedKmh;
+    finisherSelection.durationMin = Math.round(totalSec / 60);
+
+    activeCardio = {
+      standalone: Boolean(d.standalone),
+      cardio: cf,
+      incline,
+      speedKmh,
+      totalSec,
+      remainingSec: Math.max(0, Number(d.remainingSec) || 0),
+      elapsedSec: Math.max(0, Number(d.elapsedSec) || 0),
+      kcalPerMin,
+      burnedKcal: Math.max(0, Number(d.burnedKcal) || 0),
+      climbedMeters: Math.max(0, Number(d.climbedMeters) || 0),
+      lastTickMs: d.savedAt || Date.now(),
+      hideTime: Boolean(d.hideTime),
+      summitId: d.summitId || 'montmartre',
+      reachedMilestones: new Set(Array.isArray(d.reachedMilestones) ? d.reachedMilestones : []),
+      milestoneBanner: '',
+      activeCelebration: null,
+      burstTimeoutId: null,
+      videoPanelOpen: false,
+      embedVideoId: '',
+      notifEnabled: (typeof Notification !== 'undefined' && Notification.permission === 'granted'),
+      paused: Boolean(d.paused),
+      halfAnnounced: Boolean(d.halfAnnounced),
+      lastMinAnnounced: Boolean(d.lastMinAnnounced),
+      intervalId: null
+    };
+
+    // Rattrape automatiquement le temps réellement écoulé si le cardio tournait
+    if (!activeCardio.paused) {
       syncCardioClock(activeCardio);
-      checkCardioSummitMilestones(activeCardio);
+    } else {
+      activeCardio.lastTickMs = Date.now();
+    }
 
-      if (!activeCardio.halfAnnounced && activeCardio.elapsedSec >= Math.floor(activeCardio.totalSec / 2)) {
-        activeCardio.halfAnnounced = true;
-        playCoachClip('coach_cardio_half', "Mi-parcours ! Tu tiens super bien, ne lâche rien !");
-      }
-      if (!activeCardio.lastMinAnnounced && activeCardio.remainingSec <= 60 && activeCardio.remainingSec > 0) {
-        activeCardio.lastMinAnnounced = true;
-        playCoachClip('coach_cardio_lastmin', "Dernière minute ! Donne tout jusqu'au bout !");
-      }
-      const remRounded = Math.ceil(activeCardio.remainingSec);
-      if (remRounded > 0 && remRounded <= 3) soundCountdownTick();
-      updateCardioLiveDom();
-      if (activeCardio.remainingSec <= 0) {
-        if (activeCardio.notifEnabled && window.FORGE_EXTRAS && window.FORGE_EXTRAS.sendNativeNotification) {
-          window.FORGE_EXTRAS.sendNativeNotification(
-            'FORGE — Cardio terminé 🏆',
-            `Bravo ! +${Math.round(activeCardio.climbedMeters)} m grimpés · ~${Math.round(activeCardio.burnedKcal)} kcal brûlées.`,
-            { tag: 'forge-cardio-done' }
-          );
-        }
-        completeCardioSession();
-      }
-    }, 1000);
+    if (activeCardio.remainingSec <= 0) {
+      completeCardioSession();
+      return;
+    }
+
+    persistActiveCardio();
+    currentView = 'cardio_active';
+    setNavState('today', false);
+    headerTitleEl.textContent = cf.name;
+    headerSubtitleEl.textContent = cf.id === 'treadmill_incline'
+      ? `Inclinaison ${activeCardio.incline}% · ${activeCardio.speedKmh.toFixed(1)} km/h`
+      : `Cardio brûle-graisse · ${Math.round(totalSec / 60)} min`;
+
+    preloadCoachClips(['coach_cardio_half', 'coach_cardio_lastmin', 'coach_done_bonus']);
+    renderCardioActiveView();
+    startCardioTickLoop();
   }
 
   function renderCardioActiveView() {
@@ -4144,12 +4432,26 @@
                 </div>
               </div>
             </div>
-          ` : ''}
+          ` : `
+            <div class="subpanel row-between" style="padding:8px 10px;">
+              <div style="text-align:left;">
+                <div class="text-xs muted" style="font-size:10.5px;">Durée totale</div>
+                <div class="tabular" style="font-size:14px; font-weight:900;">${Math.round(c.totalSec / 60)} min</div>
+              </div>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <button id="btn-c-dur-m" type="button" class="btn-ghost" style="padding:6px 10px; font-size:12px; font-weight:800;">−5 min</button>
+                <button id="btn-c-dur-p" type="button" class="btn-ghost" style="padding:6px 10px; font-size:12px; font-weight:800; border-color:rgba(255,107,43,0.45); color:#ffb894;">+5 min</button>
+              </div>
+            </div>
+          `}
 
           <div class="grid-2">
             <button id="btn-cardio-pause" type="button" class="btn btn-secondary">${c.paused ? '▶ Reprendre' : '⏸ Pause'}</button>
             <button id="btn-cardio-finish" type="button" class="btn btn-success">Terminer & Valider ✓</button>
           </div>
+          <button id="btn-cardio-save-exit" type="button" class="btn-ghost muted" style="width:100%; padding:8px; font-size:11.5px;">
+            ⏸ Quitter l’écran (chrono sauvegardé)
+          </button>
         </section>
 
         <!-- 2. MODE VIDÉO / PODCAST LIBRE + ALARME DE FIN (SANS SURVEILLER LE CHRONO) -->
@@ -4157,7 +4459,7 @@
           <div class="row-between" style="gap:6px;">
             <div>
               <div class="eyebrow" style="color:#7dd3fc;">🎬 Mode Vidéo & Podcast · 0 ennui</div>
-              <div class="text-xs muted" style="font-size:11px;">Regarde une vidéo pendant la marche : FORGE continue et sonne vers <strong id="cardio-end-clock-2" class="tabular">${endHourText}</strong>.</div>
+              <div class="text-xs muted" style="font-size:11px;">Regarde une vidéo pendant ton cardio : FORGE continue et sonne vers <strong id="cardio-end-clock-2" class="tabular">${endHourText}</strong>.</div>
             </div>
             <button id="btn-cardio-notif" type="button" class="badge ${c.notifEnabled ? 'badge-success' : ''}" style="cursor:pointer; flex-shrink:0;">
               ${c.notifEnabled ? '🔔 Alerte ON' : '🔔 Alerte'}
@@ -4219,6 +4521,7 @@
     if (toggleHideBtn) {
       toggleHideBtn.addEventListener('click', () => {
         activeCardio.hideTime = !activeCardio.hideTime;
+        persistActiveCardio();
         renderCardioActiveView();
       });
     }
@@ -4227,17 +4530,21 @@
       btn.addEventListener('click', () => {
         activeCardio.summitId = btn.dataset.summit;
         activeCardio.milestoneBanner = '';
+        persistActiveCardio();
         renderCardioActiveView();
       });
     });
 
-    // Live incline / speed / duration controls
-    const updateTreadmillSettings = () => {
+    // Live incline / speed / duration controls (sur toutes les machines cardio)
+    const updateCardioSettings = () => {
       activeCardio.kcalPerMin = calcCardioKcalPerMin(activeCardio.cardio.id, activeCardio.incline, activeCardio.speedKmh);
       finisherSelection.incline = activeCardio.incline;
       finisherSelection.speedKmh = activeCardio.speedKmh;
       finisherSelection.durationMin = Math.round(activeCardio.totalSec / 60);
-      headerSubtitleEl.textContent = `Inclinaison ${activeCardio.incline}% · ${activeCardio.speedKmh.toFixed(1)} km/h`;
+      headerSubtitleEl.textContent = activeCardio.cardio.id === 'treadmill_incline'
+        ? `Inclinaison ${activeCardio.incline}% · ${activeCardio.speedKmh.toFixed(1)} km/h`
+        : `Cardio brûle-graisse · ${Math.round(activeCardio.totalSec / 60)} min`;
+      persistActiveCardio();
       renderCardioActiveView();
     };
     const incM = document.getElementById('btn-c-inc-m');
@@ -4246,19 +4553,19 @@
     const spdP = document.getElementById('btn-c-spd-p');
     const durM = document.getElementById('btn-c-dur-m');
     const durP = document.getElementById('btn-c-dur-p');
-    if (incM) incM.addEventListener('click', () => { activeCardio.incline = Math.max(1, activeCardio.incline - 1); updateTreadmillSettings(); });
-    if (incP) incP.addEventListener('click', () => { activeCardio.incline = Math.min(20, activeCardio.incline + 1); updateTreadmillSettings(); });
-    if (spdM) spdM.addEventListener('click', () => { activeCardio.speedKmh = Math.max(2.0, +(activeCardio.speedKmh - 0.5).toFixed(1)); updateTreadmillSettings(); });
-    if (spdP) spdP.addEventListener('click', () => { activeCardio.speedKmh = Math.min(9.0, +(activeCardio.speedKmh + 0.5).toFixed(1)); updateTreadmillSettings(); });
+    if (incM) incM.addEventListener('click', () => { activeCardio.incline = Math.max(1, activeCardio.incline - 1); updateCardioSettings(); });
+    if (incP) incP.addEventListener('click', () => { activeCardio.incline = Math.min(20, activeCardio.incline + 1); updateCardioSettings(); });
+    if (spdM) spdM.addEventListener('click', () => { activeCardio.speedKmh = Math.max(2.0, +(activeCardio.speedKmh - 0.5).toFixed(1)); updateCardioSettings(); });
+    if (spdP) spdP.addEventListener('click', () => { activeCardio.speedKmh = Math.min(9.0, +(activeCardio.speedKmh + 0.5).toFixed(1)); updateCardioSettings(); });
     if (durM) durM.addEventListener('click', () => {
       activeCardio.totalSec = Math.max(Math.ceil(activeCardio.elapsedSec) + 60, activeCardio.totalSec - 300);
       activeCardio.remainingSec = Math.max(0, activeCardio.totalSec - activeCardio.elapsedSec);
-      updateTreadmillSettings();
+      updateCardioSettings();
     });
     if (durP) durP.addEventListener('click', () => {
       activeCardio.totalSec = Math.min(90 * 60, activeCardio.totalSec + 300);
       activeCardio.remainingSec = Math.max(0, activeCardio.totalSec - activeCardio.elapsedSec);
-      updateTreadmillSettings();
+      updateCardioSettings();
     });
 
     // Video / Podcast & Notification alarm bindings
@@ -4269,7 +4576,7 @@
           const permRes = await window.FORGE_EXTRAS.requestNativeNotificationPermission();
           activeCardio.notifEnabled = Boolean(permRes.granted);
           if (permRes.granted && window.FORGE_EXTRAS.sendNativeNotification) {
-            window.FORGE_EXTRAS.sendNativeNotification('🔔 Alerte Cardio FORGE activée', 'Tu seras prévenu dès la fin de ton chrono tapis !', { tag: 'forge-cardio-armed' });
+            window.FORGE_EXTRAS.sendNativeNotification('🔔 Alerte Cardio FORGE activée', 'Tu seras prévenu dès la fin de ton chrono cardio !', { tag: 'forge-cardio-armed' });
           }
         } else {
           activeCardio.notifEnabled = !activeCardio.notifEnabled;
@@ -4314,12 +4621,27 @@
     }
 
     document.getElementById('btn-cardio-pause').addEventListener('click', (e) => {
+      syncCardioClock(activeCardio);
       activeCardio.paused = !activeCardio.paused;
       activeCardio.lastTickMs = Date.now();
+      persistActiveCardio();
       e.currentTarget.textContent = activeCardio.paused ? '▶ Reprendre' : '⏸ Pause';
       if (activeSummit3d) activeSummit3d.setProgress(activeCardio.climbedMeters / summit.heightM, activeCardio.speedKmh, activeCardio.paused);
     });
     document.getElementById('btn-cardio-finish').addEventListener('click', completeCardioSession);
+    const saveExitBtn = document.getElementById('btn-cardio-save-exit');
+    if (saveExitBtn) {
+      saveExitBtn.addEventListener('click', () => {
+        if (!activeCardio) return;
+        syncCardioClock(activeCardio);
+        persistActiveCardio();
+        if (activeCardio.intervalId) clearInterval(activeCardio.intervalId);
+        if (activeCardio.burstTimeoutId) clearTimeout(activeCardio.burstTimeoutId);
+        destroySummit3d();
+        activeCardio = null;
+        renderTodayView();
+      });
+    }
     updateCardioLiveDom();
   }
 
@@ -4407,6 +4729,7 @@
       : `${c.cardio.name} (${Math.round(minsDone)} min)`;
     const res = { label, durationSec: Math.max(60, Math.round(c.elapsedSec)), kcal: cardioKcal, standalone: c.standalone };
     activeCardio = null;
+    clearActiveCardioDraft();
     finishAllAndShowSummary(res);
   }
 
@@ -4414,6 +4737,36 @@
      12B. ABDOS EXPRESS 5 MIN GUIDED 3D ANIMATED CIRCUIT
      ============================================================ */
   let activeAbs = null;
+
+  function buildAbsQueue() {
+    const queue = [];
+    for (let r = 1; r <= ABS_CIRCUIT.rounds; r++) {
+      ABS_CIRCUIT.exercises.forEach(exo => queue.push({ round: r, exo }));
+    }
+    return queue;
+  }
+
+  function startAbsTickLoop() {
+    if (!activeAbs) return;
+    if (activeAbs.intervalId) clearInterval(activeAbs.intervalId);
+    activeAbs._persistTick = 0;
+    activeAbs.intervalId = setInterval(() => {
+      if (!activeAbs || activeAbs.paused) return;
+      activeAbs.elapsedSec += 1;
+      activeAbs.remainingSec = Math.max(0, activeAbs.remainingSec - 1);
+
+      activeAbs._persistTick = (activeAbs._persistTick || 0) + 1;
+      if (activeAbs._persistTick % 5 === 0) persistActiveAbs();
+
+      if (activeAbs.phase === 'work' && !activeAbs.tenSecCueDone && activeAbs.remainingSec === 10) {
+        activeAbs.tenSecCueDone = true;
+        playCoachClip('coach_abs_10s', 'Plus que 10 secondes, serre fort les abdos !');
+      }
+      if (activeAbs.remainingSec > 0 && activeAbs.remainingSec <= 3) soundCountdownTick();
+      updateAbsLiveDom();
+      if (activeAbs.remainingSec <= 0) advanceAbsPhase();
+    }, 1000);
+  }
 
   function startAbsCircuit(standalone = false) {
     clearPlayers();
@@ -4425,10 +4778,7 @@
     ensureAudio();
     requestWakeLock();
 
-    const queue = [];
-    for (let r = 1; r <= ABS_CIRCUIT.rounds; r++) {
-      ABS_CIRCUIT.exercises.forEach(exo => queue.push({ round: r, exo }));
-    }
+    const queue = buildAbsQueue();
 
     activeAbs = {
       standalone,
@@ -4443,6 +4793,7 @@
       intervalId: null
     };
 
+    persistActiveAbs();
     currentView = 'abs_active';
     setNavState('today', false);
     headerTitleEl.textContent = 'Abdos Express 5 min';
@@ -4456,20 +4807,57 @@
     soundSetDone();
     playCoachClip('coach_abs_start', `C'est parti pour Abdos Express ! 30 secondes de ${queue[0].exo.name} !`);
     renderAbsCircuitView();
+    startAbsTickLoop();
+  }
 
-    activeAbs.intervalId = setInterval(() => {
-      if (!activeAbs || activeAbs.paused) return;
-      activeAbs.elapsedSec += 1;
-      activeAbs.remainingSec = Math.max(0, activeAbs.remainingSec - 1);
+  function resumeAbsDraft() {
+    const d = appState.activeAbsDraft;
+    if (!d) {
+      clearActiveAbsDraft();
+      renderTodayView();
+      return;
+    }
+    clearPlayers();
+    destroySummit3d();
+    if (activeCardio?.intervalId) { clearInterval(activeCardio.intervalId); activeCardio = null; }
+    if (activeAbs?.intervalId) clearInterval(activeAbs.intervalId);
 
-      if (activeAbs.phase === 'work' && !activeAbs.tenSecCueDone && activeAbs.remainingSec === 10) {
-        activeAbs.tenSecCueDone = true;
-        playCoachClip('coach_abs_10s', 'Plus que 10 secondes, serre fort les abdos !');
-      }
-      if (activeAbs.remainingSec > 0 && activeAbs.remainingSec <= 3) soundCountdownTick();
-      updateAbsLiveDom();
-      if (activeAbs.remainingSec <= 0) advanceAbsPhase();
-    }, 1000);
+    ensureAudio();
+    requestWakeLock();
+    if (!d.standalone) restoreWorkoutSilentlyFromDraft();
+
+    const queue = buildAbsQueue();
+    const safeIdx = Math.max(0, Math.min(queue.length - 1, Number(d.stepIdx) || 0));
+    const safePhase = d.phase === 'rest' ? 'rest' : 'work';
+    const phaseTotalSec = Number(d.phaseTotalSec) || (safePhase === 'work' ? ABS_CIRCUIT.workSec : ABS_CIRCUIT.restSec);
+
+    activeAbs = {
+      standalone: Boolean(d.standalone),
+      queue,
+      stepIdx: safeIdx,
+      phase: safePhase,
+      phaseTotalSec,
+      remainingSec: Math.max(1, Math.min(phaseTotalSec, Number(d.remainingSec) || phaseTotalSec)),
+      elapsedSec: Math.max(0, Number(d.elapsedSec) || 0),
+      paused: Boolean(d.paused),
+      tenSecCueDone: Boolean(d.tenSecCueDone),
+      intervalId: null
+    };
+
+    persistActiveAbs();
+    const curItem = activeAbs.queue[activeAbs.stepIdx];
+    currentView = 'abs_active';
+    setNavState('today', false);
+    headerTitleEl.textContent = 'Abdos Express 5 min';
+    headerSubtitleEl.textContent = `Tour ${curItem.round}/${ABS_CIRCUIT.rounds} · Bloc ${activeAbs.stepIdx + 1}/${activeAbs.queue.length}`;
+
+    preloadCoachClips([
+      'coach_abs_10s', 'coach_abs_rest_bicycle', 'coach_abs_rest_leg_raise',
+      'coach_abs_rest_mountain', 'coach_abs_rest_plank', 'coach_abs_go_bicycle',
+      'coach_abs_go_leg_raise', 'coach_abs_go_mountain', 'coach_abs_round2', 'coach_done_bonus'
+    ]);
+    renderAbsCircuitView();
+    startAbsTickLoop();
   }
 
   const ABS_REST_CLIPS = {
@@ -4496,6 +4884,7 @@
       activeAbs.phaseTotalSec = ABS_CIRCUIT.restSec;
       activeAbs.remainingSec = ABS_CIRCUIT.restSec;
       activeAbs.tenSecCueDone = false;
+      persistActiveAbs();
       soundExerciseDone();
       const nextItem = activeAbs.queue[activeAbs.stepIdx + 1];
       playCoachClip(ABS_REST_CLIPS[nextItem.exo.id] || 'coach_abs_rest_plank', `Repos 10 secondes ! Prochain exercice : ${nextItem.exo.name}.`);
@@ -4506,6 +4895,7 @@
       activeAbs.phaseTotalSec = ABS_CIRCUIT.workSec;
       activeAbs.remainingSec = ABS_CIRCUIT.workSec;
       activeAbs.tenSecCueDone = false;
+      persistActiveAbs();
       const curItem = activeAbs.queue[activeAbs.stepIdx];
       headerSubtitleEl.textContent = `Tour ${curItem.round}/${ABS_CIRCUIT.rounds} · Bloc ${activeAbs.stepIdx + 1}/${activeAbs.queue.length}`;
       soundRestFinished(undefined, undefined, true);
@@ -4569,6 +4959,9 @@
             <button id="btn-abs-next" type="button" class="btn btn-secondary" style="padding:10px 6px; font-size:12px;">Suivant →</button>
             <button id="btn-abs-finish" type="button" class="btn btn-success" style="padding:10px 6px; font-size:12px;">Valider ✓</button>
           </div>
+          <button id="btn-abs-save-exit" type="button" class="btn-ghost muted" style="width:100%; padding:8px; font-size:11.5px;">
+            ⏸ Quitter l’écran (circuit sauvegardé)
+          </button>
         </section>
 
         <div id="abs-active-demo"></div>
@@ -4593,10 +4986,22 @@
     document.getElementById('btn-abs-pause').addEventListener('click', (e) => {
       if (!activeAbs) return;
       activeAbs.paused = !activeAbs.paused;
+      persistActiveAbs();
       e.currentTarget.textContent = activeAbs.paused ? 'Reprendre' : 'Pause';
     });
     document.getElementById('btn-abs-next').addEventListener('click', advanceAbsPhase);
     document.getElementById('btn-abs-finish').addEventListener('click', completeAbsCircuit);
+    const absSaveExitBtn = document.getElementById('btn-abs-save-exit');
+    if (absSaveExitBtn) {
+      absSaveExitBtn.addEventListener('click', () => {
+        if (!activeAbs) return;
+        activeAbs.paused = true;
+        persistActiveAbs();
+        if (activeAbs.intervalId) clearInterval(activeAbs.intervalId);
+        activeAbs = null;
+        renderTodayView();
+      });
+    }
     updateAbsLiveDom();
   }
 
@@ -4627,6 +5032,7 @@
       standalone: a.standalone
     };
     activeAbs = null;
+    clearActiveAbsDraft();
     finishAllAndShowSummary(res);
   }
 
@@ -4740,6 +5146,8 @@
 
     markTodayActive();
     clearActiveWorkoutDraft();
+    clearActiveCardioDraft();
+    clearActiveAbsDraft();
     appState.history.unshift(historyEntry);
     if (appState.history.length > 60) appState.history.pop();
     saveState();
@@ -6032,11 +6440,20 @@
   /* ============================================================
      18. SERVICE WORKER & INIT
      ============================================================ */
+  let pendingSwReload = false;
   if ('serviceWorker' in navigator) {
     let hadController = Boolean(navigator.serviceWorker.controller);
     let swReloading = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (hadController && !swReloading) {
+        if (hasAnyActiveSession()) {
+          // NEVER wipe a live workout, cardio, abs or recovery session!
+          pendingSwReload = true;
+          if (activeWorkout) persistActiveWorkout();
+          if (activeCardio) persistActiveCardio();
+          if (activeAbs) persistActiveAbs();
+          return;
+        }
         swReloading = true;
         window.location.reload();
       }
@@ -6046,11 +6463,27 @@
       navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
         reg.update().catch(() => {});
         document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible') reg.update().catch(() => {});
+          if (document.visibilityState === 'visible') {
+            if (pendingSwReload && !hasAnyActiveSession()) {
+              pendingSwReload = false;
+              window.location.reload();
+              return;
+            }
+            reg.update().catch(() => {});
+          }
         });
       }).catch(() => {});
     });
   }
+
+  window.addEventListener('pagehide', () => {
+    if (activeWorkout) persistActiveWorkout();
+    if (activeCardio) {
+      if (!activeCardio.paused) syncCardioClock(activeCardio);
+      persistActiveCardio();
+    }
+    if (activeAbs) persistActiveAbs();
+  });
 
   let lastGlobalWaterNotifAt = 0;
   let lastNotifiedFastStageId = null;
@@ -6108,12 +6541,22 @@
   setInterval(runGlobalAlertsCheck, 30000);
 
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      if (activeWorkout) persistActiveWorkout();
+      if (activeCardio) {
+        if (!activeCardio.paused) syncCardioClock(activeCardio);
+        persistActiveCardio();
+      }
+      if (activeAbs) persistActiveAbs();
+      return;
+    }
     if (document.visibilityState === 'visible') {
       runGlobalAlertsCheck();
       if (activeCardio && !activeCardio.paused) {
         syncCardioClock(activeCardio);
         checkCardioSummitMilestones(activeCardio);
         updateCardioLiveDom();
+        persistActiveCardio();
         if (activeCardio.remainingSec <= 0) completeCardioSession();
       }
     }
