@@ -46,6 +46,8 @@
     }
     if (!st.completedThisWeek) st.completedThisWeek = {};
     if (!st.weekDaySwaps || typeof st.weekDaySwaps !== 'object') st.weekDaySwaps = {};
+    if (typeof st.groupByStation !== 'boolean') st.groupByStation = true;
+    if (!st.customDayOrder || typeof st.customDayOrder !== 'object') st.customDayOrder = {};
     if (!st.exPrefs) st.exPrefs = {};
     if (!st.variantData) st.variantData = {};
     if (!Array.isArray(st.history)) st.history = [];
@@ -433,6 +435,132 @@
       ? (pref ? pref.restSec : item.restSec)
       : (plan.tag === 'Force' ? pace.forceSec : pace.volumeSec);
     return Math.min(240, base + coachBonus);
+  }
+
+  /* ============================================================
+     GROUPEMENT PAR POSTE MATÉRIEL (0 ALLER-RETOUR EN SALLE · v31)
+     ============================================================ */
+  function getEffectiveVariantForDayItem(item) {
+    const ex = EXERCISES[item.exerciseId];
+    const pref = getExPref(item.exerciseId, item.restSec);
+    const painAd = window.FORGE_COACH ? window.FORGE_COACH.getExercisePainAdaptation(appState, item.exerciseId) : null;
+    const effVarId = (painAd && painAd.saferVariantId && ex && ex.variants.some(v => v.id === painAd.saferVariantId))
+      ? painAd.saferVariantId
+      : pref.variantId;
+    return getVariantObj(item.exerciseId, effVarId);
+  }
+
+  function getExerciseStationInfo(exId, variantObj) {
+    const v = variantObj || {};
+    const txt = `${v.machine || ''} ${v.label || ''} ${v.id || ''}`.toLowerCase();
+    const eq = v.equipmentType || '';
+    if (txt.includes('smith')) {
+      return { id: 'smith', icon: '🔩', label: 'Smith Machine' };
+    }
+    if (txt.includes('poulie') || txt.includes('cable') || txt.includes('tirage') || eq === 'cable') {
+      return { id: 'cable', icon: '🔌', label: 'Poulie' };
+    }
+    if (txt.includes('presse') || txt.includes('leg_press') || txt.includes('press_45') || txt.includes('press_horiz')) {
+      return { id: 'leg_press', icon: '🦵', label: 'Presse à cuisses' };
+    }
+    if (txt.includes('traction') || txt.includes('pullup') || eq === 'bodyweight') {
+      return { id: 'pullup', icon: '🧗', label: 'Tractions / Barre fixe' };
+    }
+    if (eq === 'dumbbell' || txt.includes('haltère') || txt.includes('banc incliné') || txt.includes('banc plat + paire') || txt.includes('goblet')) {
+      return { id: 'bench_db', icon: '🛋️', label: 'Banc & Haltères' };
+    }
+    if (eq === 'barbell' || txt.includes('rack') || txt.includes('barre')) {
+      return { id: 'rack_barbell', icon: '🏋️', label: 'Rack / Barre libre' };
+    }
+    return { id: 'machines', icon: '⚙️', label: 'Machines guidées' };
+  }
+
+  function getOrderedDayExercises(dayObj) {
+    if (!dayObj || !Array.isArray(dayObj.exercises)) return [];
+    const base = dayObj.exercises.slice();
+    const customIds = appState.customDayOrder && Array.isArray(appState.customDayOrder[dayObj.id])
+      ? appState.customDayOrder[dayObj.id]
+      : null;
+
+    if (customIds && customIds.length) {
+      const byId = new Map(base.map(it => [it.exerciseId, it]));
+      const ordered = [];
+      customIds.forEach(id => {
+        if (byId.has(id)) {
+          ordered.push(byId.get(id));
+          byId.delete(id);
+        }
+      });
+      byId.forEach(it => ordered.push(it));
+      return ordered;
+    }
+
+    if (!appState.groupByStation) return base;
+
+    // Group by real gym station while preserving first-seen station order & compound-first order inside each station
+    const stationOrder = [];
+    const buckets = new Map();
+    base.forEach(item => {
+      const v = getEffectiveVariantForDayItem(item);
+      const st = getExerciseStationInfo(item.exerciseId, v);
+      if (!buckets.has(st.id)) {
+        stationOrder.push(st.id);
+        buckets.set(st.id, []);
+      }
+      buckets.get(st.id).push(item);
+    });
+    const grouped = [];
+    stationOrder.forEach(stId => grouped.push(...buckets.get(stId)));
+    return grouped;
+  }
+
+  function moveDayExercise(dayObj, fromIdx, delta) {
+    const ordered = getOrderedDayExercises(dayObj);
+    const toIdx = fromIdx + delta;
+    if (toIdx < 0 || toIdx >= ordered.length) return;
+    const copy = ordered.slice();
+    const [moved] = copy.splice(fromIdx, 1);
+    copy.splice(toIdx, 0, moved);
+    if (!appState.customDayOrder) appState.customDayOrder = {};
+    appState.customDayOrder[dayObj.id] = copy.map(it => it.exerciseId);
+    saveState();
+  }
+
+  function groupRemainingWorkoutLogsByStation() {
+    if (!activeWorkout || !Array.isArray(activeWorkout.logs)) return false;
+    const logs = activeWorkout.logs;
+    const curLog = logs[activeWorkout.exoIndex];
+    const doneLogs = [];
+    const todoLogs = [];
+    logs.forEach(l => {
+      if (l.sets.every(s => s.done)) doneLogs.push(l);
+      else todoLogs.push(l);
+    });
+    if (todoLogs.length <= 1) return false;
+
+    const stationOrder = [];
+    const buckets = new Map();
+    // Keep current exercise's station first so the user finishes their current bench/machine first!
+    if (curLog && !curLog.sets.every(s => s.done)) {
+      const curSt = getExerciseStationInfo(curLog.exerciseId, getVariantObj(curLog.exerciseId, curLog.variantId));
+      stationOrder.push(curSt.id);
+      buckets.set(curSt.id, []);
+    }
+    todoLogs.forEach(l => {
+      const st = getExerciseStationInfo(l.exerciseId, getVariantObj(l.exerciseId, l.variantId));
+      if (!buckets.has(st.id)) {
+        stationOrder.push(st.id);
+        buckets.set(st.id, []);
+      }
+      buckets.get(st.id).push(l);
+    });
+    const reorderedTodo = [];
+    stationOrder.forEach(stId => reorderedTodo.push(...buckets.get(stId)));
+    activeWorkout.logs = [...doneLogs, ...reorderedTodo];
+    const newCurIdx = curLog ? activeWorkout.logs.indexOf(curLog) : doneLogs.length;
+    activeWorkout.exoIndex = newCurIdx >= 0 ? newCurIdx : Math.min(doneLogs.length, activeWorkout.logs.length - 1);
+    persistActiveWorkout();
+    return true;
   }
 
   function getEffectiveDurationMin(plan) {
@@ -1864,6 +1992,43 @@
       btn.addEventListener('click', () => { saveExPref(btn.dataset.exId, { variantId: btn.dataset.varId }); renderTodayView(); });
     });
 
+    const ordStationBtn = document.getElementById('btn-order-station');
+    if (ordStationBtn) {
+      ordStationBtn.addEventListener('click', () => {
+        appState.groupByStation = true;
+        if (appState.customDayOrder) delete appState.customDayOrder[dayObj.id];
+        saveState();
+        soundSetDone();
+        renderTodayView();
+      });
+    }
+    const ordCoachBtn = document.getElementById('btn-order-coach');
+    if (ordCoachBtn) {
+      ordCoachBtn.addEventListener('click', () => {
+        appState.groupByStation = false;
+        if (appState.customDayOrder) delete appState.customDayOrder[dayObj.id];
+        saveState();
+        soundSetDone();
+        renderTodayView();
+      });
+    }
+    const resetOrdBtn = document.getElementById('btn-reset-day-order');
+    if (resetOrdBtn) {
+      resetOrdBtn.addEventListener('click', () => {
+        if (appState.customDayOrder) delete appState.customDayOrder[dayObj.id];
+        saveState();
+        renderTodayView();
+      });
+    }
+    document.querySelectorAll('.today-move-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.moveIdx);
+        const dir = Number(btn.dataset.moveDir);
+        moveDayExercise(dayObj, idx, dir);
+        renderTodayView();
+      });
+    });
+
     document.getElementById('btn-water-plus').addEventListener('click', () => {
       daily.waterMl = Math.min(5000, daily.waterMl + 250);
       markTodayActive();
@@ -1984,75 +2149,123 @@
       </section>
 
       <section class="stack-sm">
-        <div class="row-between" style="padding:0 2px;">
-          <span class="eyebrow">Programme du jour · Mix Pro</span>
-          <span class="text-xs muted">Tap image = 3D</span>
-        </div>
+        ${(() => {
+          const orderedExos = getOrderedDayExercises(dayObj);
+          const hasCustomOrd = Boolean(appState.customDayOrder && Array.isArray(appState.customDayOrder[dayObj.id]) && appState.customDayOrder[dayObj.id].length);
+          // Count consecutive items per station to display clean "Poste 1 · Banc & Haltères (3 d'affilée)" headers
+          const enriched = orderedExos.map(item => {
+            const ex = EXERCISES[item.exerciseId];
+            const pref = getExPref(item.exerciseId, item.restSec);
+            const painAd = window.FORGE_COACH ? window.FORGE_COACH.getExercisePainAdaptation(appState, item.exerciseId) : null;
+            const effVarId = (painAd && painAd.saferVariantId && ex.variants.some(v => v.id === painAd.saferVariantId))
+              ? painAd.saferVariantId
+              : pref.variantId;
+            const effVar = getVariantObj(item.exerciseId, effVarId);
+            const station = getExerciseStationInfo(item.exerciseId, effVar);
+            return { item, ex, pref, painAd, effVarId, effVar, station };
+          });
 
-        ${dayObj.exercises.map((item, idx) => {
-          const ex = EXERCISES[item.exerciseId];
-          const effSets = getEffectiveSets(item);
-          const pref = getExPref(item.exerciseId, item.restSec);
-          const painAd = window.FORGE_COACH ? window.FORGE_COACH.getExercisePainAdaptation(appState, item.exerciseId) : null;
-          const effVarId = (painAd && painAd.saferVariantId && ex.variants.some(v => v.id === painAd.saferVariantId))
-            ? painAd.saferVariantId
-            : pref.variantId;
-          const effVar = getVariantObj(item.exerciseId, effVarId);
-          const rawStart = pref.nextSuggestedStart ?? pref.startWeight;
-          const effStart = (painAd && painAd.weightFactor < 1 && rawStart > 0)
-            ? Math.max(effVar.stepKg, roundToStep(rawStart * painAd.weightFactor, effVar.stepKg))
-            : rawStart;
-          const sets = buildSmartSets(item.exerciseId, effVarId, effStart, effSets, item.reps, pref.mode);
-          const seqStr = sets.map(s => s.isDrop ? `🔥${s.weight}kg` : `${s.weight}kg`).join(' → ');
-          const schemeInfo = SCHEME_LABELS[pref.mode] || SCHEME_LABELS.pyramid_up;
+          let stationCounter = 0;
+          let prevStationId = null;
+
           return `
-            <div class="card card-compact stack-sm" ${painAd && painAd.hasPain ? 'style="border-color:rgba(251,191,36,0.4);"' : ''}>
-              <div style="display:flex; align-items:center; gap:10px;">
-                <button type="button" class="today-demo-btn" data-ex-id="${ex.id}" data-var-id="${effVarId}">
-                  <img src="${effVar.img}" alt="${ex.name}" class="exo-thumb" loading="lazy" />
+            <div class="row-between" style="padding:0 2px; gap:6px; flex-wrap:wrap;">
+              <span class="eyebrow">Programme du jour</span>
+              <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+                ${hasCustomOrd ? `<button id="btn-reset-day-order" type="button" class="btn-ghost muted" style="width:auto; flex-shrink:0; padding:3px 7px; font-size:10px;">↺ Auto</button>` : ''}
+                <button id="btn-order-station" type="button" class="chip ${appState.groupByStation && !hasCustomOrd ? 'active' : ''}" style="padding:3px 8px; font-size:10.5px;">
+                  🏋️ Par poste
                 </button>
-                <div class="min-w-0" style="flex:1;">
-                  <div class="text-sm truncate" style="font-weight:800;">${idx + 1}. ${ex.name}</div>
-                  <div class="text-xs muted truncate">${effVar.machine}</div>
-                  <div class="text-xs tabular" style="font-weight:800; margin-top:3px; color:${pref.mode === 'drop_set' ? '#fbbf24' : 'var(--ember)'};">
-                    ${schemeInfo.short} · ${effSets} × ${item.reps} · ${effVar.unitLabel}
-                  </div>
-                </div>
-                <button type="button" class="today-demo-btn btn-ghost" data-ex-id="${ex.id}" data-var-id="${effVarId}" style="flex-shrink:0;">3D</button>
-              </div>
-
-              ${painAd && painAd.hasPain ? `
-                <div class="text-xs" style="padding:5px 8px; border-radius:8px; background:rgba(245,158,11,0.1); border:1px solid rgba(251,191,36,0.35); color:#fde68a; line-height:1.35;">
-                  <strong>🩹 ${painAd.meta.short} :</strong> ${escapeHtml(painAd.primaryTip)}
-                </div>
-              ` : ''}
-
-              ${pref.lastSetsSummary ? `
-                <div class="text-xs muted truncate" style="padding:4px 8px; border-radius:8px; background:rgba(56,189,248,0.08); border:1px solid rgba(56,189,248,0.22);">
-                  🕒 <strong style="color:#7dd3fc;">Dernière fois${pref.lastDate ? ` (${pref.lastDate})` : ''} :</strong> ${escapeHtml(pref.lastSetsSummary)}
-                </div>
-              ` : ''}
-
-              ${pref.machineNote ? `
-                <div class="text-xs muted" style="padding:4px 8px; border-radius:8px; background:var(--bg); border:1px solid var(--border);">
-                  ⚙️ <strong style="color:var(--fg);">Réglage :</strong> ${escapeHtml(pref.machineNote)}
-                </div>
-              ` : ''}
-
-              <div class="chip-row no-scrollbar">
-                ${ex.variants.map(v => `
-                  <button type="button" class="today-var-btn chip ${v.id === pref.variantId ? 'active' : ''}" data-ex-id="${ex.id}" data-var-id="${v.id}">
-                    ${v.label}
-                  </button>
-                `).join('')}
-              </div>
-
-              <div class="subpanel text-xs tabular truncate" style="padding:7px 10px; font-family:ui-monospace, monospace; font-weight:700;">
-                ${seqStr}
+                <button id="btn-order-coach" type="button" class="chip ${!appState.groupByStation && !hasCustomOrd ? 'active' : ''}" style="padding:3px 8px; font-size:10.5px;">
+                  ⚖️ Alterné
+                </button>
               </div>
             </div>
+
+            ${enriched.map((row, idx) => {
+              const { item, ex, pref, painAd, effVarId, effVar, station } = row;
+              const effSets = getEffectiveSets(item);
+              const rawStart = pref.nextSuggestedStart ?? pref.startWeight;
+              const effStart = (painAd && painAd.weightFactor < 1 && rawStart > 0)
+                ? Math.max(effVar.stepKg, roundToStep(rawStart * painAd.weightFactor, effVar.stepKg))
+                : rawStart;
+              const sets = buildSmartSets(item.exerciseId, effVarId, effStart, effSets, item.reps, pref.mode);
+              const seqStr = sets.map(s => s.isDrop ? `🔥${s.weight}kg` : `${s.weight}kg`).join(' → ');
+              const schemeInfo = SCHEME_LABELS[pref.mode] || SCHEME_LABELS.pyramid_up;
+
+              let stationHeaderHtml = '';
+              if (station.id !== prevStationId) {
+                stationCounter += 1;
+                prevStationId = station.id;
+                let runLen = 1;
+                for (let k = idx + 1; k < enriched.length && enriched[k].station.id === station.id; k++) runLen++;
+                stationHeaderHtml = `
+                  <div class="row-between" style="padding:4px 4px 0; margin-top:${idx > 0 ? '4px' : '0'};">
+                    <span class="text-xs" style="font-weight:800; color:#7dd3fc; letter-spacing:0.02em;">
+                      📍 Poste ${stationCounter} · ${station.icon} ${station.label}
+                    </span>
+                    ${runLen > 1 ? `<span class="badge" style="font-size:9.5px; padding:1px 6px; border-color:rgba(56,189,248,0.4); color:#7dd3fc;">${runLen} exos d’affilée</span>` : ''}
+                  </div>
+                `;
+              }
+
+              return `
+                ${stationHeaderHtml}
+                <div class="card card-compact stack-sm" ${painAd && painAd.hasPain ? 'style="border-color:rgba(251,191,36,0.4);"' : ''}>
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <button type="button" class="today-demo-btn" data-ex-id="${ex.id}" data-var-id="${effVarId}">
+                      <img src="${effVar.img}" alt="${ex.name}" class="exo-thumb" loading="lazy" />
+                    </button>
+                    <div class="min-w-0" style="flex:1;">
+                      <div class="text-sm truncate" style="font-weight:800;">${idx + 1}. ${ex.name}</div>
+                      <div class="text-xs muted truncate">${effVar.machine}</div>
+                      <div class="text-xs tabular" style="font-weight:800; margin-top:3px; color:${pref.mode === 'drop_set' ? '#fbbf24' : 'var(--ember)'};">
+                        ${schemeInfo.short} · ${effSets} × ${item.reps} · ${effVar.unitLabel}
+                      </div>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:3px; flex-shrink:0;">
+                      <div style="display:flex; gap:3px;">
+                        <button type="button" class="today-move-btn btn-ghost" data-move-idx="${idx}" data-move-dir="-1" ${idx === 0 ? 'disabled style="opacity:0.28; padding:2px 6px; font-size:10px;"' : 'style="padding:2px 6px; font-size:10px;"'} title="Monter cet exercice">↑</button>
+                        <button type="button" class="today-move-btn btn-ghost" data-move-idx="${idx}" data-move-dir="1" ${idx === enriched.length - 1 ? 'disabled style="opacity:0.28; padding:2px 6px; font-size:10px;"' : 'style="padding:2px 6px; font-size:10px;"'} title="Descendre cet exercice">↓</button>
+                      </div>
+                      <button type="button" class="today-demo-btn btn-ghost" data-ex-id="${ex.id}" data-var-id="${effVarId}" style="padding:3px 8px; font-size:10.5px;">3D</button>
+                    </div>
+                  </div>
+
+                  ${painAd && painAd.hasPain ? `
+                    <div class="text-xs" style="padding:5px 8px; border-radius:8px; background:rgba(245,158,11,0.1); border:1px solid rgba(251,191,36,0.35); color:#fde68a; line-height:1.35;">
+                      <strong>🩹 ${painAd.meta.short} :</strong> ${escapeHtml(painAd.primaryTip)}
+                    </div>
+                  ` : ''}
+
+                  ${pref.lastSetsSummary ? `
+                    <div class="text-xs muted truncate" style="padding:4px 8px; border-radius:8px; background:rgba(56,189,248,0.08); border:1px solid rgba(56,189,248,0.22);">
+                      🕒 <strong style="color:#7dd3fc;">Dernière fois${pref.lastDate ? ` (${pref.lastDate})` : ''} :</strong> ${escapeHtml(pref.lastSetsSummary)}
+                    </div>
+                  ` : ''}
+
+                  ${pref.machineNote ? `
+                    <div class="text-xs muted" style="padding:4px 8px; border-radius:8px; background:var(--bg); border:1px solid var(--border);">
+                      ⚙️ <strong style="color:var(--fg);">Réglage :</strong> ${escapeHtml(pref.machineNote)}
+                    </div>
+                  ` : ''}
+
+                  <div class="chip-row no-scrollbar">
+                    ${ex.variants.map(v => `
+                      <button type="button" class="today-var-btn chip ${v.id === pref.variantId ? 'active' : ''}" data-ex-id="${ex.id}" data-var-id="${v.id}">
+                        ${v.label}
+                      </button>
+                    `).join('')}
+                  </div>
+
+                  <div class="subpanel text-xs tabular truncate" style="padding:7px 10px; font-family:ui-monospace, monospace; font-weight:700;">
+                    ${seqStr}
+                  </div>
+                </div>
+              `;
+            }).join('')}
           `;
-        }).join('')}
+        })()}
       </section>
     `;
   }
@@ -2336,7 +2549,7 @@
       showConfig: false,
       showAddExo: false,
       coachNotice: null,
-      logs: plan.exercises.map(item => {
+      logs: getOrderedDayExercises(plan).map(item => {
         const ex = EXERCISES[item.exerciseId];
         const pref = getExPref(item.exerciseId, item.restSec);
         const painAd = window.FORGE_COACH ? window.FORGE_COACH.getExercisePainAdaptation(appState, item.exerciseId) : null;
@@ -2579,6 +2792,12 @@
               ` : ''}
             </div>
 
+            ${logs.filter(l => !l.sets.every(s => s.done)).length > 1 ? `
+              <button id="btn-group-remaining-station" type="button" class="btn-ghost" style="padding:7px 10px; font-size:11.5px; color:#7dd3fc; border-color:rgba(56,189,248,0.35);">
+                🏋️ Regrouper les exos restants par poste (0 aller-retour)
+              </button>
+            ` : ''}
+
             ${activeWorkout.showAddExo && availableBonusExos.length > 0 ? `
               <div class="subpanel stack-sm" style="padding:8px;">
                 <div class="row-between">
@@ -2796,6 +3015,18 @@
     if (machineNoteInput) {
       machineNoteInput.addEventListener('input', (e) => {
         saveVariantData(curLog.exerciseId, curLog.variantId, { machineNote: e.target.value });
+      });
+    }
+
+    const groupRemBtn = document.getElementById('btn-group-remaining-station');
+    if (groupRemBtn) {
+      groupRemBtn.addEventListener('click', () => {
+        if (groupRemainingWorkoutLogsByStation()) {
+          soundSetDone();
+          activeWorkout.showConfig = false;
+          activeWorkout.coachNotice = { type: 'success', text: '🏋️ Exos restants regroupés par poste — fini les allers-retours !' };
+          renderWorkoutStep();
+        }
       });
     }
 
