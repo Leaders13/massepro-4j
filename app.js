@@ -3228,18 +3228,18 @@
 
             <div class="grid-2" style="gap:8px;">
               <div>
-                <div class="text-xs muted" style="margin-bottom:3px; font-size:10.5px;">Poids · ${variant.unitLabel}</div>
+                <div class="text-xs muted" style="margin-bottom:3px; font-size:10.5px;">Poids · ${variant.unitLabel} ✏️</div>
                 <div class="stepper">
                   <button id="btn-set-w-minus" type="button" class="stepper-btn">−</button>
-                  <span id="active-w-val" class="stepper-val tabular">${curSet.weight}</span>
+                  <input id="active-w-val" type="text" inputmode="decimal" autocomplete="off" class="stepper-input tabular" value="${curSet.weight}" aria-label="Poids exact (kg)" title="Touche pour saisir un poids exact (ex: 51,3)" />
                   <button id="btn-set-w-plus" type="button" class="stepper-btn">+</button>
                 </div>
               </div>
               <div>
-                <div class="text-xs muted" style="margin-bottom:3px; font-size:10.5px;">Répétitions</div>
+                <div class="text-xs muted" style="margin-bottom:3px; font-size:10.5px;">Répétitions ✏️</div>
                 <div class="stepper">
                   <button id="btn-set-r-minus" type="button" class="stepper-btn">−</button>
-                  <span id="active-r-val" class="stepper-val tabular">${curSet.reps}</span>
+                  <input id="active-r-val" type="text" inputmode="numeric" autocomplete="off" class="stepper-input tabular" value="${curSet.reps}" aria-label="Nombre de répétitions" title="Touche pour saisir les répétitions" />
                   <button id="btn-set-r-plus" type="button" class="stepper-btn">+</button>
                 </div>
               </div>
@@ -3471,24 +3471,94 @@
     });
 
     if (!allSetsDoneInExo) {
+      const wInput = document.getElementById('active-w-val');
+      const rInput = document.getElementById('active-r-val');
+
+      const commitWeightValue = (rawStr, shouldRerenderS1 = true) => {
+        const cleaned = String(rawStr || '').replace(',', '.').replace(/[^0-9.]/g, '');
+        const parsed = parseFloat(cleaned);
+        if (!Number.isFinite(parsed)) {
+          if (wInput) wInput.value = curSet.weight;
+          return;
+        }
+        const nextW = Math.max(0, Math.min(600, +(parsed).toFixed(1)));
+        curSet.weight = nextW;
+        if (wInput) wInput.value = nextW;
+        if (activeSetIdx === 0 && shouldRerenderS1) {
+          curLog.startWeight = nextW;
+          recalculateRemainingSets(curLog);
+          persistActiveWorkout();
+          renderWorkoutStep();
+        } else {
+          if (activeSetIdx === 0) curLog.startWeight = nextW;
+          persistActiveWorkout();
+        }
+      };
+
+      const commitRepsValue = (rawStr) => {
+        const cleaned = String(rawStr || '').replace(/[^0-9]/g, '');
+        const parsed = parseInt(cleaned, 10);
+        if (!Number.isFinite(parsed) || parsed < 1) {
+          if (rInput) rInput.value = curSet.reps;
+          return;
+        }
+        const nextR = Math.max(1, Math.min(60, parsed));
+        curSet.reps = nextR;
+        if (rInput) rInput.value = nextR;
+        persistActiveWorkout();
+      };
+
+      if (wInput) {
+        wInput.addEventListener('focus', () => { try { wInput.select(); } catch (e) {} });
+        wInput.addEventListener('input', () => {
+          const parsed = parseFloat(String(wInput.value).replace(',', '.'));
+          if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 600) {
+            curSet.weight = +(parsed).toFixed(1);
+            if (activeSetIdx === 0) curLog.startWeight = curSet.weight;
+            persistActiveWorkout();
+          }
+        });
+        wInput.addEventListener('change', () => commitWeightValue(wInput.value, true));
+        wInput.addEventListener('blur', () => commitWeightValue(wInput.value, false));
+        wInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); wInput.blur(); commitWeightValue(wInput.value, true); }
+        });
+      }
+
+      if (rInput) {
+        rInput.addEventListener('focus', () => { try { rInput.select(); } catch (e) {} });
+        rInput.addEventListener('input', () => {
+          const parsed = parseInt(String(rInput.value).replace(/[^0-9]/g, ''), 10);
+          if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 60) {
+            curSet.reps = parsed;
+            persistActiveWorkout();
+          }
+        });
+        rInput.addEventListener('change', () => commitRepsValue(rInput.value));
+        rInput.addEventListener('blur', () => commitRepsValue(rInput.value));
+        rInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); rInput.blur(); commitRepsValue(rInput.value); }
+        });
+      }
+
       document.getElementById('btn-set-w-minus').addEventListener('click', () => {
         curSet.weight = Math.max(0, +(curSet.weight - variant.stepKg).toFixed(1));
-        if (activeSetIdx === 0) { curLog.startWeight = curSet.weight; recalculateRemainingSets(curLog); renderWorkoutStep(); }
-        else { document.getElementById('active-w-val').textContent = curSet.weight; persistActiveWorkout(); }
+        if (activeSetIdx === 0) { curLog.startWeight = curSet.weight; recalculateRemainingSets(curLog); persistActiveWorkout(); renderWorkoutStep(); }
+        else { if (wInput) wInput.value = curSet.weight; persistActiveWorkout(); }
       });
       document.getElementById('btn-set-w-plus').addEventListener('click', () => {
         curSet.weight = +(curSet.weight + variant.stepKg).toFixed(1);
-        if (activeSetIdx === 0) { curLog.startWeight = curSet.weight; recalculateRemainingSets(curLog); renderWorkoutStep(); }
-        else { document.getElementById('active-w-val').textContent = curSet.weight; persistActiveWorkout(); }
+        if (activeSetIdx === 0) { curLog.startWeight = curSet.weight; recalculateRemainingSets(curLog); persistActiveWorkout(); renderWorkoutStep(); }
+        else { if (wInput) wInput.value = curSet.weight; persistActiveWorkout(); }
       });
       document.getElementById('btn-set-r-minus').addEventListener('click', () => {
         curSet.reps = Math.max(1, curSet.reps - 1);
-        document.getElementById('active-r-val').textContent = curSet.reps;
+        if (rInput) rInput.value = curSet.reps;
         persistActiveWorkout();
       });
       document.getElementById('btn-set-r-plus').addEventListener('click', () => {
-        curSet.reps = Math.min(30, curSet.reps + 1);
-        document.getElementById('active-r-val').textContent = curSet.reps;
+        curSet.reps = Math.min(60, curSet.reps + 1);
+        if (rInput) rInput.value = curSet.reps;
         persistActiveWorkout();
       });
       document.querySelectorAll('.rpe-btn').forEach(btn => {
