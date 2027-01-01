@@ -350,19 +350,19 @@ window.FORGE_STORY = (() => {
       ctx.fillStyle = botScrim;
       ctx.fillRect(0, 960, W, H - 960);
 
-      // Top bar
-      drawForgeMark(ctx, 76, 86, 86);
+      // Top bar (Instagram Stories Safe Zone — sous le pseudo/avatar natif)
+      drawForgeMark(ctx, 76, 216, 86);
       ctx.fillStyle = '#ffffff';
       ctx.font = `900 44px ${FONT_STACK}`;
-      ctx.fillText('FORGE', 182, 130);
+      ctx.fillText('FORGE', 182, 260);
       ctx.fillStyle = 'rgba(255,255,255,0.82)';
       ctx.font = `700 24px ${FONT_STACK}`;
-      ctx.fillText(athlete || 'ATHLETE MODE', 182, 162);
+      ctx.fillText(athlete || 'ATHLETE MODE', 182, 292);
 
       // Date pill top right
       ctx.font = `800 24px ${FONT_STACK}`;
       const dpW = Math.max(180, ctx.measureText(dateTxt).width + 52);
-      roundRect(ctx, W - 76 - dpW, 102, dpW, 56, 28);
+      roundRect(ctx, W - 76 - dpW, 232, dpW, 56, 28);
       ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
       ctx.fill();
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
@@ -370,7 +370,7 @@ window.FORGE_STORY = (() => {
       ctx.stroke();
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
-      ctx.fillText(dateTxt, W - 76 - dpW / 2, 138);
+      ctx.fillText(dateTxt, W - 76 - dpW / 2, 268);
       ctx.textAlign = 'left';
 
       // Bottom Strava/Nike Editorial Block
@@ -470,21 +470,21 @@ window.FORGE_STORY = (() => {
       const sx = heroImgObj.width * 0.5;
       const sw = heroImgObj.width * 0.5;
       ctx.globalAlpha = 0.92;
-      drawCoverImage(ctx, heroImgObj, 0, 120, W, 1080, sx, 0, sw, heroImgObj.height);
+      drawCoverImage(ctx, heroImgObj, 0, 220, W, 980, sx, 0, sw, heroImgObj.height);
       ctx.restore();
 
       // Seamless cinematic vignettes blending the 3D render into the dark poster
-      const vTop = ctx.createLinearGradient(0, 100, 0, 320);
+      const vTop = ctx.createLinearGradient(0, 200, 0, 420);
       vTop.addColorStop(0, '#090c12');
       vTop.addColorStop(1, 'rgba(9, 12, 18, 0)');
       ctx.fillStyle = vTop;
-      ctx.fillRect(0, 100, W, 220);
+      ctx.fillRect(0, 200, W, 220);
 
       const vLeft = ctx.createLinearGradient(0, 0, 420, 0);
       vLeft.addColorStop(0, 'rgba(7, 9, 14, 0.68)');
       vLeft.addColorStop(1, 'rgba(7, 9, 14, 0)');
       ctx.fillStyle = vLeft;
-      ctx.fillRect(0, 120, 420, 1080);
+      ctx.fillRect(0, 220, 420, 980);
 
       const vBot = ctx.createLinearGradient(0, 680, 0, 1220);
       vBot.addColorStop(0, 'rgba(7, 9, 14, 0)');
@@ -494,27 +494,27 @@ window.FORGE_STORY = (() => {
       ctx.fillRect(0, 680, W, 560);
     }
 
-    // 4. Subtle Architectural Grid Accents
-    ctx.strokeStyle = 'rgba(255,255,255,0.035)';
+    // 4. Subtle Architectural Grid Accents (Instagram Safe Zone)
+    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(84, 215);
-    ctx.lineTo(W - 84, 215);
+    ctx.moveTo(84, 336);
+    ctx.lineTo(W - 84, 336);
     ctx.stroke();
 
-    // 5. Top Header: FORGE Emblem + Athlete & Date
-    drawForgeMark(ctx, 84, 86, 92);
+    // 5. Top Header: FORGE Emblem + Athlete & Date (sous la barre profil Instagram)
+    drawForgeMark(ctx, 84, 214, 92);
     ctx.fillStyle = '#ffffff';
     ctx.font = `900 46px ${FONT_STACK}`;
-    ctx.fillText('FORGE', 198, 134);
+    ctx.fillText('FORGE', 198, 262);
     ctx.fillStyle = '#94a3b8';
     ctx.font = `700 24px ${FONT_STACK}`;
-    ctx.fillText(athlete ? `ATHLETE · ${athlete}` : 'PERFORMANCE STUDIO', 198, 168);
+    ctx.fillText(athlete ? `ATHLETE · ${athlete}` : 'PERFORMANCE STUDIO', 198, 296);
 
     // Date pill
     ctx.font = `800 24px ${FONT_STACK}`;
     const dpW = Math.max(190, ctx.measureText(dateTxt).width + 52);
-    roundRect(ctx, W - 84 - dpW, 104, dpW, 56, 28);
+    roundRect(ctx, W - 84 - dpW, 232, dpW, 56, 28);
     ctx.fillStyle = 'rgba(255,255,255,0.08)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.18)';
@@ -522,7 +522,7 @@ window.FORGE_STORY = (() => {
     ctx.stroke();
     ctx.fillStyle = '#f8fafc';
     ctx.textAlign = 'center';
-    ctx.fillText(dateTxt, W - 84 - dpW / 2, 140);
+    ctx.fillText(dateTxt, W - 84 - dpW / 2, 268);
     ctx.textAlign = 'left';
 
     // 6. Editorial Headline over Lower-Mid Blend (Magazine Style)
@@ -867,19 +867,19 @@ window.FORGE_STORY = (() => {
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, W, H);
 
-    // Header
-    drawForgeMark(ctx, 84, 92, 92);
+    // Header (Instagram Stories Safe Zone)
+    drawForgeMark(ctx, 84, 200, 92);
     ctx.fillStyle = '#ffffff';
     ctx.font = `900 46px ${FONT_STACK}`;
-    ctx.fillText('FORGE', 198, 140);
+    ctx.fillText('FORGE', 198, 248);
     ctx.fillStyle = '#94a3b8';
     ctx.font = `700 24px ${FONT_STACK}`;
-    ctx.fillText(athlete ? `BILAN HEBDO · ${athlete}` : 'BILAN DE LA SEMAINE', 198, 174);
+    ctx.fillText(athlete ? `BILAN HEBDO · ${athlete}` : 'BILAN DE LA SEMAINE', 198, 282);
 
     // Date pill
     ctx.font = `800 22px ${FONT_STACK}`;
     const dpW = Math.max(210, ctx.measureText(todayTxt).width + 48);
-    roundRect(ctx, W - 84 - dpW, 108, dpW, 54, 27);
+    roundRect(ctx, W - 84 - dpW, 216, dpW, 54, 27);
     ctx.fillStyle = 'rgba(255,255,255,0.08)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.16)';
@@ -887,7 +887,7 @@ window.FORGE_STORY = (() => {
     ctx.stroke();
     ctx.fillStyle = '#f8fafc';
     ctx.textAlign = 'center';
-    ctx.fillText(todayTxt, W - 84 - dpW / 2, 142);
+    ctx.fillText(todayTxt, W - 84 - dpW / 2, 250);
     ctx.textAlign = 'left';
 
     // Editorial Headline + Grade Badge

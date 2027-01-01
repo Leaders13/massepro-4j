@@ -48,6 +48,7 @@
     if (!st.weekDaySwaps || typeof st.weekDaySwaps !== 'object') st.weekDaySwaps = {};
     if (typeof st.groupByStation !== 'boolean') st.groupByStation = true;
     if (!st.customDayOrder || typeof st.customDayOrder !== 'object') st.customDayOrder = {};
+    if (!Array.isArray(st.customWorkouts)) st.customWorkouts = [];
     if (!st.exPrefs) st.exPrefs = {};
     if (!st.variantData) st.variantData = {};
     if (!Array.isArray(st.history)) st.history = [];
@@ -1565,7 +1566,9 @@
     const draft = appState.activeSessionDraft && (Date.now() - appState.activeSessionDraft.savedAt < 6 * 3600 * 1000)
       ? appState.activeSessionDraft
       : null;
-    const draftPlan = draft ? (PROGRAMS[draft.programId]?.days || weekPlan).find(d => d.id === draft.planId) : null;
+    const draftPlan = draft
+      ? ((PROGRAMS[draft.programId]?.days || weekPlan).find(d => d.id === draft.planId) || (appState.customWorkouts || []).find(d => d.id === draft.planId))
+      : null;
 
     const cardioDraft = appState.activeCardioDraft
       && (Date.now() - appState.activeCardioDraft.savedAt < 6 * 3600 * 1000)
@@ -1643,7 +1646,7 @@
             </div>
             <div>
               <h2 class="h3">Choisis ton objectif & ton rythme</h2>
-              <p class="text-xs muted" style="margin:3px 0 0;">Tout s’adapte automatiquement (séances, calories, repos & 47 démos 3D) et reste sauvegardé sur ton téléphone.</p>
+              <p class="text-xs muted" style="margin:3px 0 0;">Tout s’adapte automatiquement (7 programmes, 30 exercices, démos 3D) et reste sauvegardé sur ton téléphone.</p>
             </div>
             <div class="grid-3">
               ${Object.values(GOALS).map(g => `
@@ -1652,11 +1655,11 @@
                 </button>
               `).join('')}
             </div>
-            <div class="grid-3">
-              ${Object.values(PROGRAMS).map(pr => `
-                <button type="button" data-pick-prog="${pr.id}" class="pace-option-btn ${appState.programId === pr.id ? 'active' : ''}">
-                  <div class="text-xs" style="font-weight:800;">${pr.shortName.split(' ')[0]} ${pr.shortName.split(' ')[1]}</div>
-                  <div class="text-xs muted" style="font-size:10px; margin-top:2px;">${pr.id === 'fullbody_3j' ? 'Full Body' : pr.id === 'ppl_5j' ? 'PPL' : 'Haut / Bas'}</div>
+            <div class="grid-2" style="gap:6px;">
+              ${Object.values(PROGRAMS).slice(0, 6).map(pr => `
+                <button type="button" data-pick-prog="${pr.id}" class="pace-option-btn ${appState.programId === pr.id ? 'active' : ''}" style="padding:7px 8px;">
+                  <div class="text-xs truncate" style="font-weight:800;">${pr.shortName}</div>
+                  <div class="text-xs muted truncate" style="font-size:10px; margin-top:2px;">${pr.schedule}</div>
                 </button>
               `).join('')}
             </div>
@@ -1699,18 +1702,38 @@
               `).join('')}
             </div>
             <div class="text-xs muted">${goal.desc}</div>
-            <div class="text-xs" style="font-weight:800; margin-top:4px;">2. Ton programme</div>
+            <div class="row-between" style="margin-top:4px;">
+              <div class="text-xs" style="font-weight:800;">2. Ton programme (${Object.keys(PROGRAMS).length} au choix)</div>
+              <button id="btn-open-custom-builder" type="button" class="badge badge-primary" style="cursor:pointer;">🛠️ + Séance perso</button>
+            </div>
             <div class="stack-sm" style="gap:6px;">
               ${Object.values(PROGRAMS).map(pr => `
                 <button type="button" data-pick-prog="${pr.id}" class="pace-option-btn ${appState.programId === pr.id ? 'active' : ''}" style="text-align:left; padding:8px 10px;">
-                  <div class="row-between">
+                  <div class="row-between" style="gap:6px;">
                     <span class="text-xs" style="font-weight:800;">${pr.name}</span>
-                    <span class="text-xs muted">${pr.schedule}</span>
+                    <span class="text-xs muted" style="flex-shrink:0;">${pr.schedule}</span>
                   </div>
                   <div class="text-xs muted" style="font-size:11px; margin-top:2px;">${pr.desc}</div>
                 </button>
               `).join('')}
             </div>
+            ${appState.customWorkouts.length > 0 ? `
+              <div class="text-xs" style="font-weight:800; margin-top:4px;">3. Tes séances sur mesure 🛠️</div>
+              <div class="stack-sm" style="gap:6px;">
+                ${appState.customWorkouts.map(cw => `
+                  <div class="subpanel row-between" style="padding:8px 10px; gap:8px;">
+                    <div class="min-w-0" style="flex:1;">
+                      <div class="text-xs truncate" style="font-weight:800;">${escapeHtml(cw.title)}</div>
+                      <div class="text-xs muted truncate">${cw.exercises.length} exos · ~${cw.durationMin} min</div>
+                    </div>
+                    <div style="display:flex; gap:5px; flex-shrink:0;">
+                      <button type="button" data-launch-custom="${cw.id}" class="btn btn-primary" style="width:auto; padding:6px 10px; font-size:11.5px;">▶ Lancer</button>
+                      <button type="button" data-del-custom="${cw.id}" class="btn-ghost muted" style="width:auto; padding:6px 8px; font-size:11px;" title="Retirer">✕</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
           </div>
         ` : ''}
 
@@ -1965,6 +1988,27 @@
           soundSetDone();
           renderTodayView();
         }
+      });
+    });
+
+    const openCustomBtn = document.getElementById('btn-open-custom-builder');
+    if (openCustomBtn) {
+      openCustomBtn.addEventListener('click', () => openCustomWorkoutBuilder());
+    }
+    document.querySelectorAll('[data-launch-custom]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const cw = appState.customWorkouts.find(x => x.id === btn.dataset.launchCustom);
+        if (cw) {
+          programSwitcherOpen = false;
+          startWorkoutSession(cw.id, cw);
+        }
+      });
+    });
+    document.querySelectorAll('[data-del-custom]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        appState.customWorkouts = appState.customWorkouts.filter(x => x.id !== btn.dataset.delCustom);
+        saveState();
+        renderTodayView();
       });
     });
 
@@ -2765,7 +2809,7 @@
   function resumeWorkoutDraft() {
     const draft = appState.activeSessionDraft;
     if (!draft) return;
-    const plan = (PROGRAMS[draft.programId]?.days || getActiveWeekPlan()).find(d => d.id === draft.planId);
+    const plan = (PROGRAMS[draft.programId]?.days || getActiveWeekPlan()).find(d => d.id === draft.planId) || (appState.customWorkouts || []).find(d => d.id === draft.planId);
     if (!plan || !Array.isArray(draft.logs) || !draft.logs.length) {
       clearActiveWorkoutDraft();
       renderTodayView();
@@ -4254,7 +4298,7 @@
     if (activeWorkout) return true;
     const draft = appState.activeSessionDraft;
     if (!draft) return false;
-    const plan = (PROGRAMS[draft.programId]?.days || getActiveWeekPlan()).find(d => d.id === draft.planId);
+    const plan = (PROGRAMS[draft.programId]?.days || getActiveWeekPlan()).find(d => d.id === draft.planId) || (appState.customWorkouts || []).find(d => d.id === draft.planId);
     if (!plan || !Array.isArray(draft.logs) || !draft.logs.length) return false;
     activeWorkout = {
       plan,
@@ -5463,26 +5507,36 @@
     clearPlayers();
     currentView = 'catalog';
     currentTab = 'routine';
+    const allExos = Object.values(EXERCISES);
+    const totalVariants = allExos.reduce((s, e) => s + (e.variants ? e.variants.length : 1), 0);
+    const totalDemos = totalVariants + ABS_CIRCUIT.exercises.length + Object.keys(CARDIO_FINISHERS).length;
     headerTitleEl.textContent = 'Bibliothèque 3D';
-    headerSubtitleEl.textContent = '47 visuels 3D anatomiques dédiés';
+    headerSubtitleEl.textContent = `${allExos.length} exercices · ${totalDemos} démos 3D`;
     setNavState('routine', true);
 
-    const allExos = Object.values(EXERCISES);
     const filtered = catalogFilter === 'Tous' ? allExos
-      : (catalogFilter === 'Cardio' || catalogFilter === 'Abdos') ? []
+      : catalogFilter === 'Cardio' ? []
       : allExos.filter(e => e.category.startsWith(catalogFilter));
 
     mainEl.innerHTML = `
       <div class="view-enter stack-md">
-        <div class="row-between">
+        <div class="row-between" style="gap:8px;">
           <button id="btn-cat-back-routine" type="button" class="btn-ghost" style="padding:7px 11px; font-size:12px;">← Retour Routine</button>
-          <span class="badge">47 visuels 3D</span>
+          <span class="badge">${allExos.length} exos · ${totalDemos} 3D</span>
         </div>
+
+        <button id="btn-cat-custom-builder" type="button" class="card card-compact row-between" style="width:100%; text-align:left; border-color:rgba(255,107,43,0.45); background:linear-gradient(135deg, rgba(255,107,43,0.14), var(--bg-elevated)); cursor:pointer;">
+          <div class="min-w-0">
+            <div class="text-sm" style="font-weight:900; color:#ffb894;">🛠️ Créer ma séance sur mesure</div>
+            <div class="text-xs muted truncate">Pioche tes exercices parmi les ${allExos.length} démos 3D et lance en 1 clic</div>
+          </div>
+          <span class="badge badge-primary" style="flex-shrink:0;">Créer →</span>
+        </button>
 
         <div class="chip-row no-scrollbar">
           ${['Tous', 'Haut', 'Bas', 'Abdos', 'Cardio'].map(f => `
             <button type="button" data-filter="${f}" class="cat-filter-btn chip ${catalogFilter === f ? 'active' : ''}">
-              ${f === 'Tous' ? 'Tout (47)' : f === 'Haut' ? 'Haut du corps' : f === 'Bas' ? 'Bas du corps' : f === 'Abdos' ? 'Abdos (4)' : 'Cardio (3)'}
+              ${f === 'Tous' ? `Tout (${allExos.length})` : f === 'Haut' ? 'Haut du corps' : f === 'Bas' ? 'Bas & Fessiers' : f === 'Abdos' ? 'Abdos' : 'Cardio (3)'}
             </button>
           `).join('')}
         </div>
@@ -5547,12 +5601,173 @@
 
     const backRoutineBtn = document.getElementById('btn-cat-back-routine');
     if (backRoutineBtn) backRoutineBtn.addEventListener('click', renderRoutineView);
+    const catCustomBtn = document.getElementById('btn-cat-custom-builder');
+    if (catCustomBtn) catCustomBtn.addEventListener('click', () => openCustomWorkoutBuilder());
     document.querySelectorAll('.cat-filter-btn').forEach(btn => btn.addEventListener('click', () => { catalogFilter = btn.dataset.filter; renderCatalogView(); }));
     document.querySelectorAll('.cat-exo-btn').forEach(btn => btn.addEventListener('click', () => openDemoModal(btn.dataset.exId, btn.dataset.varId)));
     document.querySelectorAll('.cat-abs-btn').forEach(btn => btn.addEventListener('click', () => openAbsDemoModal(btn.dataset.absDemo)));
     document.querySelectorAll('.cat-cardio-btn').forEach(btn => btn.addEventListener('click', () => openCardioDemoModal(btn.dataset.cardioDemo)));
     const catAbsStart = document.getElementById('btn-cat-start-abs');
     if (catAbsStart) catAbsStart.addEventListener('click', () => startAbsCircuit(true));
+  }
+
+  function openCustomWorkoutBuilder() {
+    let customTitle = 'Ma séance perso';
+    let filterCat = 'Tous';
+    let picked = []; // [{ exerciseId, sets: 3, reps: '10–12', restSec: 75 }]
+
+    modalExoNameEl.textContent = '🛠️ Créer ma séance perso';
+    modalExoMachineEl.textContent = `Choisis tes exercices (${Object.keys(EXERCISES).length} démos 3D disponibles)`;
+
+    const buildCustomPlanObj = () => {
+      const safeTitle = (customTitle || '').trim() || 'Ma séance perso';
+      const estMin = Math.max(15, picked.reduce((s, it) => s + it.sets * 2.5, 5));
+      return {
+        id: 'custom_' + Date.now(),
+        dayIndex: new Date().getDay(),
+        dayName: new Date().toLocaleDateString('fr-FR', { weekday: 'long' }),
+        shortDay: 'Perso',
+        type: 'workout',
+        isBonus: true,
+        isCustom: true,
+        title: safeTitle,
+        focus: picked.map(it => EXERCISES[it.exerciseId]?.name || '').filter(Boolean).slice(0, 3).join(' · '),
+        tag: 'Perso',
+        durationMin: Math.round(estMin),
+        restLabel: '1 min 15',
+        metStrength: 5.7,
+        exercises: picked.map(it => ({ exerciseId: it.exerciseId, sets: it.sets, reps: it.reps, restSec: it.restSec }))
+      };
+    };
+
+    const renderBuilderBody = () => {
+      const allExos = Object.values(EXERCISES);
+      const list = filterCat === 'Tous' ? allExos : allExos.filter(e => e.category.startsWith(filterCat));
+      const totalSets = picked.reduce((s, it) => s + it.sets, 0);
+      const estMin = picked.length ? Math.max(15, Math.round(totalSets * 2.5 + 5)) : 0;
+
+      modalExoBodyEl.innerHTML = `
+        <div class="stack-md">
+          <div class="stack-sm" style="gap:6px;">
+            <label for="input-custom-title" class="text-xs muted" style="font-weight:800;">Nom de ta séance</label>
+            <input id="input-custom-title" type="text" class="form-input" value="${escapeHtml(customTitle)}" placeholder="Ex: Bras & Épaules, Fessiers Express..." />
+          </div>
+
+          <div class="row-between subpanel" style="padding:8px 10px; border-color:${picked.length ? 'rgba(255,107,43,0.45)' : 'var(--border)'};">
+            <span class="text-xs" style="font-weight:800;">
+              ${picked.length === 0 ? 'Touche les exercices ci-dessous pour les ajouter' : `✓ ${picked.length} exo${picked.length > 1 ? 's' : ''} · ${totalSets} séries · ~${estMin} min`}
+            </span>
+            ${picked.length > 0 ? `<button id="btn-custom-clear" type="button" class="text-xs muted" style="font-weight:800;">Vider</button>` : ''}
+          </div>
+
+          <div class="chip-row no-scrollbar">
+            ${['Tous', 'Haut', 'Bas', 'Abdos'].map(cat => `
+              <button type="button" data-cbcat="${cat}" class="cb-cat-btn chip ${filterCat === cat ? 'active' : ''}" style="padding:5px 10px; font-size:11.5px;">
+                ${cat === 'Tous' ? `Tous (${allExos.length})` : cat === 'Haut' ? 'Haut' : cat === 'Bas' ? 'Bas & Fessiers' : 'Abdos'}
+              </button>
+            `).join('')}
+          </div>
+
+          <div class="stack-sm" style="max-height:290px; overflow-y:auto; padding-right:2px;">
+            ${list.map(ex => {
+              const pref = getExPref(ex.id);
+              const idx = picked.findIndex(p => p.exerciseId === ex.id);
+              const isPicked = idx >= 0;
+              const pObj = isPicked ? picked[idx] : null;
+              return `
+                <div class="subpanel row-between" style="padding:7px 9px; gap:8px; border-color:${isPicked ? 'rgba(255,107,43,0.65)' : 'var(--border)'}; background:${isPicked ? 'rgba(255,107,43,0.1)' : 'var(--bg-soft)'};">
+                  <button type="button" data-cbtoggle="${ex.id}" style="display:flex; align-items:center; gap:9px; flex:1; min-width:0; text-align:left; background:none; border:0; color:inherit; padding:0; cursor:pointer;">
+                    <img src="${pref.variant.img}" alt="${escapeHtml(ex.name)}" class="exo-thumb" style="width:54px; height:36px; flex-shrink:0;" loading="lazy" />
+                    <div class="min-w-0" style="flex:1;">
+                      <div class="text-xs truncate" style="font-weight:800;">${isPicked ? `<span class="text-primary">#${idx + 1}</span> ` : ''}${escapeHtml(ex.name)}</div>
+                      <div class="text-xs muted truncate" style="font-size:10.5px;">${ex.primaryMuscles.join(' · ')}</div>
+                    </div>
+                  </button>
+                  ${isPicked ? `
+                    <button type="button" data-cbsets="${ex.id}" class="badge badge-primary tabular" style="cursor:pointer; flex-shrink:0;" title="Changer le nombre de séries (3 ou 4)">
+                      ${pObj.sets} sér.
+                    </button>
+                  ` : `
+                    <button type="button" data-cbtoggle="${ex.id}" class="btn-ghost" style="width:auto; flex-shrink:0; padding:4px 9px; font-size:11px;">+ Ajouter</button>
+                  `}
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          <div class="stack-sm">
+            <button id="btn-custom-launch" type="button" class="btn btn-primary" ${picked.length === 0 ? 'disabled style="opacity:0.45;"' : ''}>
+              🔥 Enregistrer & Lancer maintenant (${picked.length})
+            </button>
+            <button id="btn-custom-save" type="button" class="btn btn-secondary" ${picked.length === 0 ? 'disabled style="opacity:0.45;"' : ''}>
+              💾 Enregistrer dans mes séances perso
+            </button>
+          </div>
+        </div>
+      `;
+
+      const titleInput = document.getElementById('input-custom-title');
+      if (titleInput) titleInput.addEventListener('input', (e) => { customTitle = e.target.value; });
+
+      const clearBtn = document.getElementById('btn-custom-clear');
+      if (clearBtn) clearBtn.addEventListener('click', () => { picked = []; renderBuilderBody(); });
+
+      modalExoBodyEl.querySelectorAll('.cb-cat-btn').forEach(b => {
+        b.addEventListener('click', () => { filterCat = b.dataset.cbcat; renderBuilderBody(); });
+      });
+
+      modalExoBodyEl.querySelectorAll('[data-cbtoggle]').forEach(b => {
+        b.addEventListener('click', () => {
+          const exId = b.dataset.cbtoggle;
+          const existingIdx = picked.findIndex(p => p.exerciseId === exId);
+          if (existingIdx >= 0) picked.splice(existingIdx, 1);
+          else picked.push({ exerciseId: exId, sets: 3, reps: '10–12', restSec: 75 });
+          renderBuilderBody();
+        });
+      });
+
+      modalExoBodyEl.querySelectorAll('[data-cbsets]').forEach(b => {
+        b.addEventListener('click', () => {
+          const item = picked.find(p => p.exerciseId === b.dataset.cbsets);
+          if (item) {
+            item.sets = item.sets === 3 ? 4 : item.sets === 4 ? 5 : 3;
+            renderBuilderBody();
+          }
+        });
+      });
+
+      const launchBtn = document.getElementById('btn-custom-launch');
+      if (launchBtn) {
+        launchBtn.addEventListener('click', () => {
+          if (!picked.length) return;
+          const plan = buildCustomPlanObj();
+          appState.customWorkouts.unshift(plan);
+          if (appState.customWorkouts.length > 10) appState.customWorkouts.pop();
+          saveState();
+          programSwitcherOpen = false;
+          closeDemoModal();
+          startWorkoutSession(plan.id, plan);
+        });
+      }
+
+      const saveBtn = document.getElementById('btn-custom-save');
+      if (saveBtn) {
+        saveBtn.addEventListener('click', () => {
+          if (!picked.length) return;
+          const plan = buildCustomPlanObj();
+          appState.customWorkouts.unshift(plan);
+          if (appState.customWorkouts.length > 10) appState.customWorkouts.pop();
+          saveState();
+          soundSetDone();
+          closeDemoModal();
+          programSwitcherOpen = true;
+          renderTodayView();
+        });
+      }
+    };
+
+    renderBuilderBody();
+    demoModalEl.classList.remove('hidden');
   }
 
   /* ============================================================

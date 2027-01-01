@@ -102,11 +102,13 @@ window.FORGE_COACH = (() => {
       label: 'Bas du dos',
       fullLabel: 'Bas du dos (lombaires)',
       recoveryZones: ['back', 'glutes_hams'],
-      affectedExercises: ['squat', 'romanian_deadlift', 'barbell_row', 'overhead_press', 'lunges'],
+      affectedExercises: ['squat', 'romanian_deadlift', 'deadlift', 'barbell_row', 'overhead_press', 'lunges', 'hip_thrust'],
       saferVariants: {
         squat: 'hack_squat',
         barbell_row: 'seated_cable_row',
         romanian_deadlift: 'dumbbells',
+        deadlift: 'trap_bar',
+        hip_thrust: 'machine',
         overhead_press: 'machine_shoulder',
         leg_press: 'press_horiz'
       },
@@ -122,11 +124,12 @@ window.FORGE_COACH = (() => {
       label: 'Milieu du dos',
       fullLabel: 'Centre / Milieu du dos (thoracique)',
       recoveryZones: ['back', 'shoulders'],
-      affectedExercises: ['barbell_row', 'lat_pulldown', 'weighted_pullup', 'romanian_deadlift'],
+      affectedExercises: ['barbell_row', 'lat_pulldown', 'weighted_pullup', 'romanian_deadlift', 'deadlift'],
       saferVariants: {
         barbell_row: 'seated_cable_row',
         lat_pulldown: 'neutral_grip',
-        weighted_pullup: 'assisted_machine'
+        weighted_pullup: 'assisted_machine',
+        deadlift: 'trap_bar'
       },
       solutions: {
         before: 'Mobilité omoplates (rétraction lente 15 reps) + ouverture thoracique sans charge.',
@@ -140,7 +143,7 @@ window.FORGE_COACH = (() => {
       label: 'Nuque / Cou',
       fullLabel: 'Nuque & Trapèzes supérieurs',
       recoveryZones: ['shoulders', 'back'],
-      affectedExercises: ['overhead_press', 'barbell_row', 'weighted_pullup', 'squat'],
+      affectedExercises: ['overhead_press', 'barbell_row', 'weighted_pullup', 'squat', 'shrugs'],
       saferVariants: {
         overhead_press: 'machine_shoulder',
         squat: 'hack_squat',
@@ -158,13 +161,15 @@ window.FORGE_COACH = (() => {
       label: 'Épaule',
       fullLabel: 'Épaule (coiffe des rotateurs)',
       recoveryZones: ['shoulders', 'chest'],
-      affectedExercises: ['bench_press', 'incline_db_press', 'overhead_press', 'dumbbell_fly', 'weighted_pullup'],
+      affectedExercises: ['bench_press', 'incline_db_press', 'overhead_press', 'dumbbell_fly', 'weighted_pullup', 'dips', 'lateral_raise'],
       saferVariants: {
         bench_press: 'machine',
         incline_db_press: 'incline_machine',
         overhead_press: 'machine_shoulder',
         dumbbell_fly: 'pec_deck',
-        weighted_pullup: 'lat_pulldown_alt'
+        weighted_pullup: 'lat_pulldown_alt',
+        dips: 'assisted_machine',
+        lateral_raise: 'cable_one_arm'
       },
       solutions: {
         before: 'Rotations externes lentes + cercles bras légers (90 s) avant toute poussée.',
