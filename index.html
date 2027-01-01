@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;600;700;800;900&display=swap" />
-  <link rel="stylesheet" href="styles.css?v=34" />
+  <link rel="stylesheet" href="styles.css?v=35" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -70,7 +70,7 @@
 
   <!-- PRO REST TIMER OVERLAY -->
   <div id="rest-overlay" class="overlay-modal hidden">
-    <div class="modal-sheet" style="max-width:380px; padding:20px; text-align:center; gap:14px;">
+    <div class="modal-sheet rest-modal-sheet">
       <div class="row-between">
         <span id="rest-status-pill" class="badge">Repos en cours</span>
         <span id="rest-set-badge" class="text-xs muted tabular" style="font-weight:700;"></span>
@@ -78,21 +78,21 @@
 
       <div id="rest-motivation-banner" class="coach-banner badge-success hidden" style="text-align:center;"></div>
 
-      <div class="ring-wrap">
+      <div class="ring-wrap rest-ring-wrap">
         <svg class="ring-svg" viewBox="0 0 200 200">
           <circle cx="100" cy="100" r="88" fill="none" stroke="var(--border)" stroke-width="11"></circle>
           <circle id="rest-ring" cx="100" cy="100" r="88" fill="none" stroke="var(--primary)" stroke-width="11" stroke-linecap="round" stroke-dasharray="552.92" stroke-dashoffset="0" class="ring-progress"></circle>
         </svg>
         <div class="ring-center">
           <div id="rest-countdown" class="ring-time tabular">01:00</div>
-          <div id="rest-subtext" class="text-xs muted" style="margin-top:6px; font-weight:600;">Récupère et prépare ta charge</div>
+          <div id="rest-subtext" class="rest-subtext">Récupère et prépare ta charge</div>
         </div>
       </div>
 
       <div id="rest-controls-row" class="grid-3">
-        <button id="btn-rest-minus" type="button" class="btn-ghost" style="padding:10px;">−15 s</button>
-        <button id="btn-rest-pause" type="button" class="btn-ghost" style="padding:10px;">Pause</button>
-        <button id="btn-rest-plus" type="button" class="btn-ghost" style="padding:10px;">+15 s</button>
+        <button id="btn-rest-minus" type="button" class="btn-ghost" style="padding:9px;">−15 s</button>
+        <button id="btn-rest-pause" type="button" class="btn-ghost" style="padding:9px;">Pause</button>
+        <button id="btn-rest-plus" type="button" class="btn-ghost" style="padding:9px;">+15 s</button>
       </div>
 
       <div id="rest-coach-note" class="coach-banner hidden" style="text-align:left;"></div>
@@ -102,10 +102,16 @@
           <span class="text-xs muted" style="font-weight:700;">À préparer pour la reprise</span>
           <span id="rest-delta-badge" class="badge hidden"></span>
         </div>
-        <div id="rest-next-title" class="text-sm" style="font-weight:800;"></div>
-        <div class="row-between">
-          <div id="rest-next-target" class="text-primary tabular" style="font-size:16px; font-weight:900;"></div>
-          <div id="rest-next-machine" class="text-xs muted truncate"></div>
+        <div id="rest-next-demo-wrap" class="hidden"></div>
+        <div class="rest-next-body">
+          <div id="rest-next-thumb-wrap" class="hidden"></div>
+          <div class="min-w-0" style="flex:1;">
+            <div id="rest-next-title" class="text-sm" style="font-weight:800;"></div>
+            <div class="row-between" style="margin-top:4px; gap:6px;">
+              <div id="rest-next-target" class="text-primary tabular" style="font-size:16px; font-weight:900;"></div>
+              <div id="rest-next-machine" class="text-xs muted truncate"></div>
+            </div>
+          </div>
         </div>
         <div id="rest-plates-line" class="row-between text-xs muted hidden" style="padding-top:8px; border-top:1px solid var(--border);"></div>
       </div>
@@ -130,15 +136,15 @@
     </div>
   </div>
 
-  <script src="data/program.js?v=34"></script>
-  <script src="data/meals.js?v=34"></script>
-  <script src="nutrition.js?v=34"></script>
-  <script src="recovery.js?v=34"></script>
-  <script src="coach.js?v=34"></script>
-  <script src="extras.js?v=34"></script>
-  <script src="routine.js?v=34"></script>
-  <script src="summit3d.js?v=34"></script>
-  <script src="story.js?v=34"></script>
-  <script src="app.js?v=34"></script>
+  <script src="data/program.js?v=35"></script>
+  <script src="data/meals.js?v=35"></script>
+  <script src="nutrition.js?v=35"></script>
+  <script src="recovery.js?v=35"></script>
+  <script src="coach.js?v=35"></script>
+  <script src="extras.js?v=35"></script>
+  <script src="routine.js?v=35"></script>
+  <script src="summit3d.js?v=35"></script>
+  <script src="story.js?v=35"></script>
+  <script src="app.js?v=35"></script>
 </body>
 </html>

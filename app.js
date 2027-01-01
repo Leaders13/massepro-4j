@@ -3604,6 +3604,10 @@
       motivationText,
       isExoDone: !hasNextSetSameExo,
       coachMsg: coachRestMsg,
+      nextExId: nextEx.id,
+      nextVarId: nextVar.id,
+      nextImg: nextVar.img,
+      nextMachineLabel: nextVar.machine,
       nextTitle: `${nextEx.name} (${nextVar.label}) · S${nextSetIdx + 1}/${nextLog.sets.length}`,
       nextWeight: nextSet.weight,
       nextReps: nextSet.reps,
@@ -3631,6 +3635,8 @@
   const restMotivationEl = document.getElementById('rest-motivation-banner');
   const restCoachNoteEl = document.getElementById('rest-coach-note');
   const restDeltaBadgeEl = document.getElementById('rest-delta-badge');
+  const restNextDemoWrapEl = document.getElementById('rest-next-demo-wrap');
+  const restNextThumbWrapEl = document.getElementById('rest-next-thumb-wrap');
   const restNextTitleEl = document.getElementById('rest-next-title');
   const restNextTargetEl = document.getElementById('rest-next-target');
   const restNextMachineEl = document.getElementById('rest-next-machine');
@@ -3672,13 +3678,50 @@
     }
   }
 
-  function startRestTimer({ seconds, badge, motivationText, isExoDone, coachMsg, nextTitle, nextWeight, nextReps, nextMachine, deltaKg, plates, barWeight, onContinue }) {
+  function startRestTimer({ seconds, badge, motivationText, isExoDone, coachMsg, nextExId, nextVarId, nextImg, nextMachineLabel, nextTitle, nextWeight, nextReps, nextMachine, deltaKg, plates, barWeight, onContinue }) {
     stopRestTimer();
     restTimer = { active: true, paused: false, finished: false, totalSec: seconds, remainingSec: seconds, intervalId: null, nextWeight, nextReps, onContinue };
     restSetBadgeEl.textContent = badge;
     restNextTitleEl.textContent = nextTitle;
     restNextTargetEl.textContent = `${nextWeight} kg × ${nextReps} reps`;
     restNextMachineEl.textContent = nextMachine;
+
+    if (restNextDemoWrapEl && restNextThumbWrapEl) {
+      if (nextImg && isExoDone) {
+        restNextDemoWrapEl.innerHTML = `
+          <button id="btn-rest-open-demo" type="button" class="rest-demo-stage" title="Ouvrir la fiche 3D complète (sans couper le repos)">
+            <div class="stage-crop">
+              <div class="stage-frame stage-frame-a" style="background-image:url('${nextImg}')"></div>
+              <div class="stage-frame rest-demo-frame-b" style="background-image:url('${nextImg}')"></div>
+            </div>
+            <span class="rest-demo-pill-tl">🔥 Prochain exo · 3D</span>
+            <span class="rest-demo-pill-br">🔍 Fiche</span>
+          </button>
+        `;
+        restNextDemoWrapEl.classList.remove('hidden');
+        restNextThumbWrapEl.innerHTML = '';
+        restNextThumbWrapEl.classList.add('hidden');
+      } else if (nextImg) {
+        restNextDemoWrapEl.innerHTML = '';
+        restNextDemoWrapEl.classList.add('hidden');
+        restNextThumbWrapEl.innerHTML = `
+          <button id="btn-rest-open-demo" type="button" class="rest-demo-thumb-btn" title="Ouvrir la fiche 3D complète (sans couper le repos)">
+            <img src="${nextImg}" alt="${escapeHtml(nextTitle)}" />
+            <span class="rest-demo-thumb-zoom">🔍</span>
+          </button>
+        `;
+        restNextThumbWrapEl.classList.remove('hidden');
+      } else {
+        restNextDemoWrapEl.innerHTML = '';
+        restNextDemoWrapEl.classList.add('hidden');
+        restNextThumbWrapEl.innerHTML = '';
+        restNextThumbWrapEl.classList.add('hidden');
+      }
+      const openRestDemoBtn = document.getElementById('btn-rest-open-demo');
+      if (openRestDemoBtn && nextExId) {
+        openRestDemoBtn.addEventListener('click', () => openDemoModal(nextExId, nextVarId));
+      }
+    }
 
     if (motivationText) {
       restMotivationEl.textContent = motivationText;

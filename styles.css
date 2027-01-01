@@ -709,6 +709,120 @@ button {
   line-height: 1;
 }
 
+#demo-modal {
+  z-index: 70;
+}
+
+.rest-modal-sheet {
+  max-width: 392px;
+  max-height: 92vh;
+  overflow-y: auto;
+  padding: 16px;
+  text-align: center;
+  gap: 11px;
+}
+
+.rest-ring-wrap {
+  width: 172px;
+  height: 172px;
+}
+.rest-ring-wrap .ring-svg {
+  width: 172px;
+  height: 172px;
+}
+.rest-ring-wrap .ring-center {
+  padding: 18px;
+}
+.rest-ring-wrap .ring-time {
+  font-size: 40px;
+}
+.rest-subtext {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-top: 5px;
+  max-width: 116px;
+  line-height: 1.25;
+}
+
+.rest-next-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rest-demo-stage {
+  position: relative;
+  width: 100%;
+  height: 128px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: radial-gradient(circle at 50% 45%, #272b31 0%, #14161a 80%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+}
+.rest-demo-stage .stage-frame-a {
+  opacity: 1;
+}
+.rest-demo-stage .rest-demo-frame-b {
+  background-position: 100% 50%;
+  opacity: 0;
+  animation: restPhaseCrossfade 3.2s ease-in-out infinite;
+}
+@keyframes restPhaseCrossfade {
+  0%, 40% { opacity: 0; }
+  50%, 90% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.rest-demo-pill-tl,
+.rest-demo-pill-br {
+  position: absolute;
+  padding: 3px 8px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #f4f6f8;
+  background: rgba(11, 13, 16, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+.rest-demo-pill-tl { top: 7px; left: 7px; }
+.rest-demo-pill-br { bottom: 7px; right: 7px; color: #ffb894; border-color: rgba(255, 107, 43, 0.4); }
+
+.rest-demo-thumb-btn {
+  position: relative;
+  width: 78px;
+  height: 50px;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #14161a;
+  padding: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.rest-demo-thumb-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.rest-demo-thumb-zoom {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 5px;
+  background: rgba(11, 13, 16, 0.8);
+}
+
 /* Floating Music Drawer (stays mounted so playback never stops during workout!) */
 .music-drawer {
   position: fixed;
